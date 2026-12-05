@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fscryptography"
+version = "0.1.0"
+description = "Biblioteca Python de cifrado y descifrado de archivos mediante streaming AEAD"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "PyNaCl>=1.5.0",
+]
+
+[tool.setuptools]
+packages = ["fscryptography"]

@@ -1,0 +1,13 @@
+"""Biblioteca para cifrar y descifrar archivos mediante streaming."""
+
+from . import key
+from .backend import SecretStreamBackend
+from .manager import Manager
+
+__all__ = [
+    "key",
+    "SecretStreamBackend",
+    "Manager",
+]
+
+__version__ = "0.1.0"

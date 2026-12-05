@@ -1,0 +1,26 @@
+# Entornos virtuales
+venv/
+.venv/
+
+# Cachés de Python y pruebas
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Archivos de construcción
+build/
+dist/
+*.egg-info/
+
+# Archivos temporales
+*.tmp
+*.log
+
+# Configuración local
+.env
+
+# Archivos de sistema
+.DS_Store
+
+# Claves criptográficas
+*.key
