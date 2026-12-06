@@ -45,3 +45,60 @@ def test_manager_wrong_key_fails(tmp_path):
 
     with pytest.raises(Exception):
         wrong_manager.decrypt(encrypted, recovered)
+def test_file_manager_encrypt_decrypt(tmp_path):
+    secret_key = key.generate()
+    manager = Manager(key=secret_key)
+
+    original = tmp_path / "documento.txt"
+    original.write_bytes(b"Prueba de la nueva API")
+
+    encrypted = manager.file.encrypt(original)
+
+    assert encrypted == tmp_path / "documento.txt.enc"
+    assert encrypted.exists()
+
+    decrypted = manager.file.decrypt(encrypted)
+
+    assert decrypted == original
+    assert decrypted.read_bytes() == b"Prueba de la nueva API"
+
+
+def test_manager_close_invalidates_key():
+    manager = Manager(key=key.generate())
+
+    manager.close()
+
+    assert manager._closed is True
+    assert all(value == 0 for value in manager._key)
+
+
+def test_manager_close_is_idempotent():
+    manager = Manager(key=key.generate())
+
+    manager.close()
+    manager.close()
+
+    assert manager._closed is True
+
+
+def test_manager_cannot_encrypt_after_close(tmp_path):
+    manager = Manager(key=key.generate())
+    manager.close()
+
+    original = tmp_path / "documento.txt"
+    original.write_bytes(b"Contenido de prueba")
+
+    with pytest.raises(RuntimeError, match="cerrado"):
+        manager.file.encrypt(original)
+
+
+def test_manager_cannot_decrypt_after_close(tmp_path):
+    manager = Manager(key=key.generate())
+
+    encrypted = tmp_path / "documento.txt.enc"
+    encrypted.write_bytes(b"Contenido de prueba")
+
+    manager.close()
+
+    with pytest.raises(RuntimeError, match="cerrado"):
+        manager.file.decrypt(encrypted)

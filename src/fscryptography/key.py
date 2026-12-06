@@ -36,5 +36,5 @@ def decode(encoded_key: str) -> bytes:
 
     if len(secret_key) != KEY_SIZE:
         raise ValueError("La clave decodificada debe tener exactamente 32 bytes")
-
+    
     return secret_key

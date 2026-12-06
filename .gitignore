@@ -24,3 +24,10 @@ dist/
 
 # Claves criptográficas
 *.key
+# Archivos cifrados de prueba
+*.enc
+
+# Archivos temporales de pruebas
+.~lock.*
+prueba_*.bin
+prueba_*.txt
