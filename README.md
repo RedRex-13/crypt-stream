@@ -34,21 +34,54 @@ import fscryptography
 
 secret_key = fscryptography.key.generate()
 ```
-### Cifrar y descifrar un archivo
+
+## Cifrado y descifrado in place
+
+La biblioteca permite cifrar y descifrar archivos sustituyendo directamente
+el archivo original, sin generar un archivo de salida permanente adicional.
+
+### Ejemplo
 
 ```python
-manager = fscryptography.Manager(key=secret_key)
+from fscryptography.manager import Manager
+
+key = b"0123456789abcdef0123456789abcdef"
+
+manager = Manager(key)
 
 try:
-    # Genera documento.pdf.enc
-    encrypted = manager.file.encrypt(path="documento.pdf")
+    # Cifrar el archivo en su misma ubicación.
+    manager.encrypt_in_place("documento.pdf")
 
-    # Recupera documento.pdf
-    decrypted = manager.file.decrypt(path=encrypted)
+    # Descifrarlo posteriormente en la misma ubicación.
+    manager.decrypt_in_place("documento.pdf")
 
 finally:
-    manager.close() 
+    manager.close()
 ```
+
+### Funcionamiento
+
+- Procesamiento mediante streaming por bloques.
+- Uso de un archivo temporal en el mismo directorio.
+- Sustitución mediante `os.replace()` cuando la operación termina correctamente.
+- Validación de integridad durante el descifrado.
+- Comprobación de cambios en el archivo original.
+- Bloqueo exclusivo del directorio entre operaciones cooperantes.
+- Limpieza del archivo temporal cuando ocurre un error.
+
+### Consideraciones de seguridad
+
+La sustitución del archivo es atómica en las condiciones habituales del
+sistema de archivos, pero no garantiza el borrado físico irrecuperable
+de los datos anteriores.
+
+En SSD, sistemas con journaling, snapshots o almacenamiento copy-on-write,
+pueden persistir copias de datos anteriores.
+
+Se recomienda utilizar cifrado completo del disco para proteger los datos
+almacenados.
+
 ## Uso con rutas personalizadas
 
 También es posible especificar manualmente las rutas de origen y destino:

@@ -99,37 +99,38 @@ El archivo cifrado se conserva.
 
 Este método requiere que el archivo de entrada tenga la extensión `.enc`.
 
-### `manager.encrypt(source, destination)`
 
-Cifra un archivo utilizando una ruta de destino especificada por el usuario.
+## Manager.encrypt_in_place(path)
 
-```python
-manager.encrypt(
-    "documento.pdf",
-    "documento_cifrado.dat"
-)
-```
+Cifra un archivo y sustituye el archivo original.
 
 **Parámetros:**
-- `source`: ruta del archivo original.
-- `destination`: ruta donde se guardará el archivo cifrado.
+- `path`: ruta del archivo que se desea cifrar.
 
-### `manager.decrypt(source, destination)`
+**Retorno:**
+- `Path`: ruta del archivo cifrado.
 
-Descifra un archivo utilizando una ruta de destino especificada por el usuario.
+**Excepciones:**
+- `RuntimeError`: si el gestor está cerrado o el archivo cambia durante
+  la operación.
+- `ValueError`: si la ruta no apunta a un archivo normal o la operación
+  no puede procesarse.
 
-```python
-manager.decrypt(
-    "documento_cifrado.dat",
-    "documento_recuperado.pdf"
-)
-```
+## Manager.decrypt_in_place(path)
+
+Descifra un archivo y sustituye el archivo original.
 
 **Parámetros:**
-- `source`: ruta del archivo cifrado.
-- `destination`: ruta donde se guardará el archivo recuperado.
+- `path`: ruta del archivo cifrado.
 
-Ambos métodos permiten elegir las rutas de origen y destino. No devuelven una ruta; las operaciones escriben el resultado en el destino indicado.
+**Retorno:**
+- `Path`: ruta del archivo descifrado.
+
+**Excepciones:**
+- `RuntimeError`: si el gestor está cerrado o el archivo cambia durante
+  la operación.
+- `ValueError`: si el archivo cifrado no es válido o la ruta no apunta
+  a un archivo normal.
 
 ### `manager.close()`
 
