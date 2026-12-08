@@ -1,89 +1,103 @@
-# Formato de archivos cifrados
+# Formato de archivo de crypt-stream
 
 ## 1. Introducción
 
-fscryptography utiliza un formato binario propio para almacenar archivos cifrados mediante XChaCha20-Poly1305 SecretStream.
+Los archivos cifrados por `crypt_stream` utilizan un formato binario propio basado en XChaCha20-Poly1305 SecretStream de libsodium.
 
-El formato permite identificar la versión, inicializar el flujo criptográfico y verificar la integridad del contenido.
+El formato permite procesar datos en bloques y verificar su autenticidad durante el descifrado.
 
-## 2. Estructura general
+El cambio de nombre del paquete de `fscryptography` a `crypt_stream` no modifica por sí mismo el formato binario.
 
-El archivo cifrado está compuesto por:
+## 2. Identificación
 
-| Campo | Tamaño | Descripción |
-|---|---:|---|
-| Identificador | 4 bytes | Secuencia `FSCR` |
-| Versión | 1 byte | Versión del formato |
-| Cabecera | 24 bytes | Cabecera de SecretStream |
-| Segmentos | Variable | Contenido cifrado y autenticado |
+El formato actual utiliza:
 
-Los tamaños de la cabecera y del identificador corresponden a la implementación actual.
+| Campo | Valor |
+|---|---|
+| Identificador | `FSCR` |
+| Versión | `1` |
+| Construcción criptográfica | XChaCha20-Poly1305 SecretStream |
+| Tamaño de cabecera SecretStream | 24 bytes |
+| Tamaño de segmento de datos | 64 KiB |
 
-## 3. Identificador y versión
+El identificador `FSCR` forma parte del formato binario. No representa el nombre actual del paquete Python.
 
-El identificador está formado por los bytes:
+## 3. Estructura general
 
-`FSCR`
+El archivo cifrado contiene:
 
-La versión actual del formato es `1`.
+1. Identificador del formato.
+2. Información de versión.
+3. Cabecera de SecretStream.
+4. Segmentos cifrados y autenticados.
+5. Marcador autenticado de finalización.
 
-Estos campos permiten reconocer archivos compatibles y rechazar formatos desconocidos.
+La cabecera de SecretStream contiene la información necesaria para inicializar el flujo criptográfico de descifrado.
 
-## 4. Cabecera criptográfica
+Los segmentos contienen los datos cifrados y la información de autenticación correspondiente.
 
-Después del identificador y la versión se almacena la cabecera generada por SecretStream.
+## 4. Procesamiento por bloques
 
-Esta cabecera contiene los datos necesarios para inicializar el flujo durante el descifrado.
+Los datos se procesan en bloques de 64 KiB.
 
-No sustituye a la clave secreta y no permite descifrar el contenido por sí sola.
+El tamaño de bloque permite procesar archivos grandes sin tener que cargarlos completamente en memoria.
 
-## 5. Segmentos cifrados
+Cada segmento se procesa mediante las funciones de SecretStream de libsodium.
 
-El contenido se procesa en bloques de hasta 64 KiB.
+## 5. Autenticación e integridad
 
-Cada segmento se cifra y autentica mediante SecretStream.
+SecretStream proporciona autenticación de los segmentos.
 
-El tamaño de cada segmento cifrado incluye los datos originales y la sobrecarga de autenticación.
+Durante el descifrado se verifica la autenticidad de los datos recibidos.
 
-Los segmentos se almacenan consecutivamente.
+La operación también comprueba que el flujo termina correctamente mediante su marcador final autenticado.
 
-## 6. Datos asociados
+Un archivo truncado, alterado o descifrado con una clave incorrecta debe producir un error.
 
-El backend utiliza como datos asociados (AD) el prefijo del archivo:
+El resultado parcial no se utiliza para sustituir el archivo original.
 
-`FSCR` + versión.
+## 6. Datos adicionales
 
-Estos datos se autentican junto con cada segmento, pero no se cifran.
+El formato contempla la validación del final del flujo.
 
-## 7. Marcador final
+Los datos adicionales después del marcador final no deben aceptarse como parte de un archivo válido.
 
-El último segmento utiliza `TAG_FINAL`.
+Esto permite detectar archivos que contienen contenido añadido después de una secuencia cifrada completa.
 
-Este marcador permite comprobar que el flujo terminó correctamente.
+## 7. Datos asociados
 
-Durante el descifrado:
+La implementación puede utilizar datos asociados (Associated Data, AD) para vincular información del formato con la autenticación criptográfica.
 
-- Se exige recibir el marcador final.
-- Se rechazan archivos que terminan antes de recibirlo.
-- Se rechazan datos adicionales después del marcador final.
+Los datos asociados no se cifran como contenido, pero participan en la verificación de autenticidad.
 
-Los archivos vacíos también contienen un segmento final autenticado.
+La estructura exacta y los valores utilizados deben mantenerse sincronizados con la implementación de `backend.py`.
 
-## 8. Compatibilidad y evolución
+## 8. Compatibilidad
 
-La versión actual del formato es `1`.
+La versión actual del formato es la versión `1`.
 
-Cualquier cambio incompatible en la estructura deberá introducir una nueva versión.
+Cambiar el nombre del paquete, la distribución de PyPI o la estructura de los módulos Python no requiere cambiar el formato binario.
 
-Las versiones desconocidas deben rechazarse para evitar interpretar incorrectamente los datos.
+Cualquier modificación incompatible del formato debe introducir una nueva versión y conservar una estrategia explícita de compatibilidad.
 
-## 9. Consideraciones
+## 9. Limitaciones
 
-El formato no cifra:
+El formato no oculta necesariamente:
 
-- Nombres de archivos.
-- Rutas.
-- Estructura de directorios.
-- Metadatos externos al contenido cifrado.
+- El tamaño aproximado del archivo.
+- La existencia de un archivo cifrado.
+- El nombre del archivo.
+- La ruta del archivo.
+- La estructura de directorios.
 
-La cabecera y el prefijo son información estructural pública del formato.
+El formato cifra el contenido del archivo, no sus metadatos externos del sistema de archivos.
+
+## 10. Recomendaciones de evolución
+
+Para futuras versiones:
+
+- No reutilizar identificadores de versión para formatos incompatibles.
+- Documentar cualquier cambio en la estructura binaria.
+- Mantener pruebas de compatibilidad.
+- Comprobar explícitamente archivos truncados y datos adicionales.
+- Evitar cambios que impidan recuperar archivos cifrados con versiones anteriores, salvo que exista una decisión deliberada de incompatibilidad.
