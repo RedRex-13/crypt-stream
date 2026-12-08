@@ -1,4 +1,3 @@
-
 """Backend de cifrado streaming usando XChaCha20-Poly1305 SecretStream."""
 
 from __future__ import annotations
@@ -6,6 +5,15 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+
+from nacl.exceptions import RuntimeError as NaClRuntimeError
+
+from .exceptions import (
+    AuthenticationError,
+    DestinationExistsError,
+    InvalidFileError,
+    InvalidKeyError,
+)
 
 from nacl.bindings import (
     crypto_secretstream_xchacha20poly1305_ABYTES,
@@ -21,6 +29,16 @@ from nacl.bindings import (
 )
 
 
+
+def _publish_no_overwrite(temp_path: Path, output: Path) -> None:
+    """Publica un temporal sin reemplazar un destino existente."""
+    try:
+        os.link(temp_path, output)
+    except FileExistsError as exc:
+        raise DestinationExistsError(
+            f"El archivo de destino ya existe: {output}"
+        ) from exc
+
 class SecretStreamBackend:
 
     ALGORITHM = "XChaCha20-Poly1305-SecretStream"
@@ -30,7 +48,6 @@ class SecretStreamBackend:
 
     CHUNK_SIZE = 64 * 1024
 
-    # Identificación y versión del formato de archivo
     MAGIC = b"FSCR"
     VERSION = 1
 
@@ -44,9 +61,10 @@ class SecretStreamBackend:
     # ─── Inicialización ─────────────────────────────
 
     def init_encrypt(self, key: bytes) -> bytes:
-        if len(key) != self.KEY_SIZE:
-            raise ValueError("Tamaño de clave incorrecto")
-
+        if not isinstance(key, bytes) or len(key) != self.KEY_SIZE:
+            raise InvalidKeyError(
+                f"La clave debe tener exactamente {self.KEY_SIZE} bytes"
+    )
         state = crypto_secretstream_xchacha20poly1305_state()
         header = crypto_secretstream_xchacha20poly1305_init_push(
             state, key
@@ -58,11 +76,8 @@ class SecretStreamBackend:
         return header
 
     def init_decrypt(self, key: bytes, header: bytes) -> None:
-        if len(key) != self.KEY_SIZE:
-            raise ValueError("Tamaño de clave incorrecto")
-
         if len(header) != self.HEADER_SIZE:
-            raise ValueError("Tamaño de cabecera incorrecto")
+            raise InvalidFileError("Tamaño de cabecera incorrecto")
 
         state = crypto_secretstream_xchacha20poly1305_state()
 
@@ -121,11 +136,16 @@ class SecretStreamBackend:
         if self._finalized:
             raise RuntimeError("El stream ya ha finalizado")
 
-        plaintext, tag = crypto_secretstream_xchacha20poly1305_pull(
-            self._stream,
-            ciphertext,
-            ad=ad,
-        )
+        try:
+            plaintext, tag = crypto_secretstream_xchacha20poly1305_pull(
+                self._stream,
+                ciphertext,
+                ad=ad,
+    )
+        except NaClRuntimeError as exc:
+            raise AuthenticationError(
+                "Ha fallado la autenticación del segmento cifrado"
+         )  from exc
 
         is_final = (
             tag == crypto_secretstream_xchacha20poly1305_TAG_FINAL
@@ -167,13 +187,12 @@ class SecretStreamBackend:
                 with os.fdopen(fd, "wb") as dst:
 
                     header = self.init_encrypt(key)
-                    
+
                     dst.write(self.FILE_PREFIX)
                     dst.write(header)
 
                     current = src.read(self.CHUNK_SIZE)
 
-                    # Archivo vacío: enviar un segmento final vacío.
                     if not current:
                         dst.write(
                             self.encrypt_segment(
@@ -182,12 +201,10 @@ class SecretStreamBackend:
                                 final=True,
                             )
                         )
-                        
 
                     else:
                         while True:
                             next_chunk = src.read(self.CHUNK_SIZE)
-
                             is_final = not next_chunk
 
                             ciphertext = self.encrypt_segment(
@@ -195,7 +212,6 @@ class SecretStreamBackend:
                                 ad=self.FILE_PREFIX,
                                 final=is_final,
                             )
-                            
 
                             dst.write(ciphertext)
 
@@ -204,8 +220,7 @@ class SecretStreamBackend:
 
                             current = next_chunk
 
-            os.replace(temp_path, output)
-            temp_path = None
+            _publish_no_overwrite(temp_path, output)
 
         finally:
             self.close()
@@ -236,18 +251,18 @@ class SecretStreamBackend:
                 prefix = src.read(self.FILE_PREFIX_SIZE)
 
                 if len(prefix) != self.FILE_PREFIX_SIZE:
-                    raise ValueError("Archivo cifrado incompleto")
+                    raise InvalidFileError("Archivo cifrado incompleto")
 
                 if prefix[:len(self.MAGIC)] != self.MAGIC:
-                    raise ValueError("Formato de archivo no reconocido")
+                    raise InvalidFileError("Formato de archivo no reconocido")
 
                 if prefix[len(self.MAGIC):] != bytes([self.VERSION]):
-                    raise ValueError("Versión de archivo no compatible")
+                    raise InvalidFileError("Versión de archivo no compatible")
 
                 header = src.read(self.HEADER_SIZE)
 
                 if len(header) != self.HEADER_SIZE:
-                    raise ValueError("Archivo cifrado sin cabecera válida")
+                    raise InvalidFileError("Archivo cifrado sin cabecera válida")
 
                 self.init_decrypt(key, header)
 
@@ -266,11 +281,10 @@ class SecretStreamBackend:
                     )
 
                     while True:
-
                         ciphertext = src.read(max_ciphertext_size)
 
                         if not ciphertext:
-                            raise ValueError(
+                            raise InvalidFileError(
                                 "El archivo no contiene TAG_FINAL"
                             )
 
@@ -282,16 +296,14 @@ class SecretStreamBackend:
                         dst.write(plaintext)
 
                         if is_final:
-
                             if src.read(1):
-                                raise ValueError(
+                                raise InvalidFileError(
                                     "Hay datos después de TAG_FINAL"
                                 )
 
                             break
 
-            os.replace(temp_path, output)
-            temp_path = None
+            _publish_no_overwrite(temp_path, output)
 
         finally:
             self.close()

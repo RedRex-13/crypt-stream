@@ -1,8 +1,7 @@
 
 import pytest
 import fscryptography
-from nacl.exceptions import CryptoError
-
+from fscryptography.exceptions import AuthenticationError
 
 def test_reject_tampered_file(tmp_path):
     secret_key = fscryptography.key.generate()
@@ -35,10 +34,10 @@ def test_reject_tampered_file(tmp_path):
             file.write(bytes([byte[0] ^ 1]))
 
         # El descifrado debe detectar la alteración.
-        with pytest.raises(CryptoError):
+        with pytest.raises(AuthenticationError):
             manager.decrypt(tampered, output)
 
-        assert not output.exists()
+            assert not output.exists()
 
     finally:
         manager.close()

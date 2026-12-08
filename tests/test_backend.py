@@ -1,4 +1,5 @@
 """Tests para el backend SecretStream."""
+import os
 
 import pytest
 from nacl.bindings import (
@@ -6,8 +7,10 @@ from nacl.bindings import (
     crypto_secretstream_xchacha20poly1305_keygen,
 )
 from nacl.utils import random
-from nacl.exceptions import CryptoError
+
 from fscryptography.backend import SecretStreamBackend
+from fscryptography.exceptions import AuthenticationError, InvalidFileError
+
 
 @pytest.fixture
 def key():
@@ -53,9 +56,8 @@ def test_wrong_key_fails(key):
 
     dec = SecretStreamBackend()
     dec.init_decrypt(random(32), header)
-    with pytest.raises(CryptoError):
+    with pytest.raises(AuthenticationError):
         dec.decrypt_segment(ct)
-
 
 def test_ad_mismatch_fails(key):
     enc = SecretStreamBackend()
@@ -64,9 +66,8 @@ def test_ad_mismatch_fails(key):
 
     dec = SecretStreamBackend()
     dec.init_decrypt(key, header)
-    with pytest.raises(CryptoError):
+    with pytest.raises(AuthenticationError):
         dec.decrypt_segment(ct, ad=b"file2.txt")
-
 
 def test_header_size(key):
     enc = SecretStreamBackend()
@@ -130,7 +131,7 @@ def test_invalid_magic_fails(tmp_path, key):
 
     backend = SecretStreamBackend()
 
-    with pytest.raises(ValueError, match="Formato"):
+    with pytest.raises(InvalidFileError, match="Formato"):
         backend.decrypt_file(encrypted, output, key)
 
 
@@ -142,7 +143,7 @@ def test_unsupported_version_fails(tmp_path, key):
 
     backend = SecretStreamBackend()
 
-    with pytest.raises(ValueError, match="Versión"):
+    with pytest.raises(InvalidFileError, match="Versión"):
         backend.decrypt_file(encrypted, output, key)
 
 
@@ -163,3 +164,38 @@ def test_truncated_file_fails_without_output(tmp_path, key):
         backend.decrypt_file(truncated, output, key)
 
     assert not output.exists()
+
+def test_encrypt_does_not_overwrite_existing_destination(tmp_path):
+    source = tmp_path / "source.txt"
+    output = tmp_path / "encrypted.bin"
+
+    source.write_bytes(b"contenido original")
+    output.write_bytes(b"contenido que debe conservarse")
+
+    backend = SecretStreamBackend()
+    key = bytes(backend.KEY_SIZE)
+
+    with pytest.raises(FileExistsError):
+        backend.encrypt_file(source, output, key)
+
+    assert output.read_bytes() == b"contenido que debe conservarse"
+
+
+def test_decrypt_does_not_overwrite_existing_destination(tmp_path):
+    source = tmp_path / "source.txt"
+    encrypted = tmp_path / "encrypted.bin"
+    output = tmp_path / "decrypted.txt"
+
+    source.write_bytes(b"contenido original")
+
+    backend = SecretStreamBackend()
+    key = os.urandom(backend.KEY_SIZE)
+
+    backend.encrypt_file(source, encrypted, key)
+
+    output.write_bytes(b"contenido que debe conservarse")
+
+    with pytest.raises(FileExistsError):
+        backend.decrypt_file(encrypted, output, key)
+
+    assert output.read_bytes() == b"contenido que debe conservarse"

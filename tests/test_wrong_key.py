@@ -1,7 +1,7 @@
 import pytest
 import fscryptography
 from nacl.exceptions import CryptoError
-
+from fscryptography.exceptions import AuthenticationError
 
 def test_reject_wrong_key(tmp_path):
     correct_key = fscryptography.key.generate()
@@ -28,7 +28,7 @@ def test_reject_wrong_key(tmp_path):
     manager = fscryptography.Manager(key=wrong_key)
 
     try:
-        with pytest.raises(CryptoError):
+        with pytest.raises(AuthenticationError):
             manager.decrypt(encrypted, output)
 
         assert not output.exists()

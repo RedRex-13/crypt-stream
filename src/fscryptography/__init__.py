@@ -4,6 +4,14 @@ from . import key
 from .backend import SecretStreamBackend
 from .manager import Manager
 
+from .exceptions import (
+    FsCryptographyError,
+    InvalidKeyError,
+    InvalidFileError,
+    AuthenticationError,
+    DestinationExistsError,
+)
+
 __all__ = [
     "key",
     "SecretStreamBackend",

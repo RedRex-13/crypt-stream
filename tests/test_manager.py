@@ -22,10 +22,40 @@ def test_manager_encrypt_decrypt(tmp_path):
     assert recovered.read_bytes() == content
 
 
+def test_manager_accepts_base64_key():
+    secret_key = key.generate()
+    encoded_key = key.encode(secret_key)
+
+    manager = Manager(key=encoded_key)
+
+    assert manager._key == bytearray(secret_key)
+
+
+def test_manager_rejects_invalid_base64_key():
+    with pytest.raises(ValueError):
+        Manager(key="esto no es una clave base64 válida")
+
+
 def test_manager_rejects_invalid_key_type():
     with pytest.raises(TypeError):
-        Manager(key="not bytes")
+        Manager(key=12345)
 
+def test_manager_base64_encrypt_decrypt(tmp_path):
+    secret_key = key.generate()
+    encoded_key = key.encode(secret_key)
+    manager = Manager(key=encoded_key)
+
+    original = tmp_path / "original.txt"
+    encrypted = tmp_path / "encrypted.bin"
+    recovered = tmp_path / "recovered.txt"
+
+    content = b"Prueba con clave codificada en Base64"
+    original.write_bytes(content)
+
+    manager.encrypt(original, encrypted)
+    manager.decrypt(encrypted, recovered)
+
+    assert recovered.read_bytes() == content
 
 def test_manager_rejects_invalid_key_length():
     with pytest.raises(ValueError):
@@ -45,6 +75,7 @@ def test_manager_wrong_key_fails(tmp_path):
 
     with pytest.raises(Exception):
         wrong_manager.decrypt(encrypted, recovered)
+
 def test_file_manager_encrypt_decrypt(tmp_path):
     secret_key = key.generate()
     manager = Manager(key=secret_key)
@@ -57,6 +88,10 @@ def test_file_manager_encrypt_decrypt(tmp_path):
     assert encrypted == tmp_path / "documento.txt.enc"
     assert encrypted.exists()
 
+    # Retirar el original para que el destino esté libre.
+    original.unlink()
+
+    # Descifrar recuperando el archivo original.
     decrypted = manager.file.decrypt(encrypted)
 
     assert decrypted == original

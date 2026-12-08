@@ -1,6 +1,6 @@
 import pytest
 import fscryptography
-
+from fscryptography.exceptions import AuthenticationError
 
 def test_reject_extra_data(tmp_path):
     secret_key = fscryptography.key.generate()
@@ -24,7 +24,7 @@ def test_reject_extra_data(tmp_path):
 
     # Comprobar que los datos adicionales son rechazados.
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(AuthenticationError):
             manager.decrypt(modified, output)
 
         assert not output.exists()
