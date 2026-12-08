@@ -1,136 +1,144 @@
-# API de fscryptography
+# API pública de crypt-stream
 
 ## 1. Introducción
 
-Este documento describe las funciones y clases públicas de fscryptography.
+`crypt_stream` es una biblioteca Python para cifrar y descifrar archivos mediante procesamiento por bloques (streaming), utilizando XChaCha20-Poly1305 SecretStream.
 
-La biblioteca permite generar claves, codificarlas en Base64, cifrar archivos, descifrarlos y gestionar el ciclo de vida de las claves.
+La API pública está diseñada alrededor de tres elementos:
+
+- `key`: generación y representación de claves.
+- `Manager`: gestión del ciclo de vida de las operaciones.
+- `manager.file`: cifrado y descifrado de archivos in-place.
 
 ## 2. Importación
 
 ```python
-import fscryptography
+import crypt_stream
 ```
 
-También es posible importar directamente el módulo de claves:
+También es posible importar directamente las clases:
 
 ```python
-from fscryptography import key
+from crypt_stream import Manager, key
 ```
 
-## 3. Generación de claves
+## 3. Gestión de claves
 
 ### `key.generate()`
 
 Genera una clave criptográfica aleatoria de 32 bytes.
 
 ```python
-secret_key = fscryptography.key.generate()
+secret_key = crypt_stream.key.generate()
 ```
 
-**Retorno:** `bytes`.
-
-## 4. Codificación y decodificación de claves
+Retorno: `bytes`.
 
 ### `key.encode(secret_key)`
 
 Codifica una clave binaria en Base64.
 
 ```python
-encoded_key = fscryptography.key.encode(secret_key)
+encoded_key = crypt_stream.key.encode(secret_key)
 ```
 
-**Parámetro:** clave de 32 bytes (`bytes`).
+Parámetro: clave binaria de 32 bytes.
 
-**Retorno:** cadena Base64 (`str`).
+Retorno: `str`.
 
 ### `key.decode(encoded_key)`
 
 Decodifica una cadena Base64 y devuelve la clave binaria.
 
 ```python
-recovered_key = fscryptography.key.decode(encoded_key)
+secret_key = crypt_stream.key.decode(encoded_key)
 ```
 
-**Parámetro:** cadena Base64 (`str`).
+Parámetro: cadena Base64.
 
-**Retorno:** clave de 32 bytes (`bytes`).
+Retorno: `bytes`.
 
-## 5. Clase `Manager`
+Base64 no proporciona confidencialidad ni protección criptográfica.
+
+## 4. Clase `Manager`
 
 ### `Manager(key)`
 
 Crea un gestor de operaciones criptográficas.
 
 ```python
-secret_key = fscryptography.key.generate()
-manager = fscryptography.Manager(key=secret_key)
+secret_key = crypt_stream.key.generate()
+
+manager = crypt_stream.Manager(key=secret_key)
 ```
 
-La clave debe ser de tipo `bytes` y tener exactamente 32 bytes.
+La clave puede proporcionarse como:
+
+- `bytes` de exactamente 32 bytes.
+- Cadena Base64 válida que represente una clave de 32 bytes.
+
+El gestor mantiene una copia mutable de la clave.
 
 ### `manager.file.encrypt(path)`
 
-Cifra un archivo y añade la extensión `.enc` al nombre del archivo de destino.
+Cifra un archivo y sustituye su contenido en la misma ruta.
 
 ```python
-encrypted = manager.file.encrypt(path="documento.pdf")
+with crypt_stream.Manager(key=secret_key) as manager:
+    result = manager.file.encrypt("documento.pdf")
 ```
 
-El archivo original se conserva.
+Parámetro:
 
-**Parámetro:** ruta del archivo original (`str` o `Path`).
+- `path`: ruta del archivo que se desea cifrar (`str` o `Path`).
 
-**Retorno:** objeto `Path` con la ruta del archivo cifrado.
+Retorno:
+
+- `Path`: ruta del mismo archivo.
+
+El nombre y la ubicación del archivo se mantienen.
+
+No se genera un archivo `.enc`.
 
 ### `manager.file.decrypt(path)`
 
-Descifra un archivo con extensión `.enc` y elimina esa extensión de la ruta de destino.
+Descifra un archivo cifrado y sustituye su contenido en la misma ruta.
 
 ```python
-decrypted = manager.file.decrypt(path=encrypted)
+with crypt_stream.Manager(key=secret_key) as manager:
+    result = manager.file.decrypt("documento.pdf")
 ```
 
-El archivo cifrado se conserva.
+Parámetro:
 
-**Parámetro:** ruta del archivo cifrado (`str` o `Path`).
+- `path`: ruta del archivo cifrado (`str` o `Path`).
 
-**Retorno:** objeto `Path` con la ruta del archivo recuperado.
+Retorno:
 
-Este método requiere que el archivo de entrada tenga la extensión `.enc`.
+- `Path`: ruta del mismo archivo.
 
+El nombre y la ubicación del archivo se mantienen.
 
-## Manager.encrypt_in_place(path)
+Si la clave es incorrecta o falla la autenticación, el archivo cifrado original permanece intacto.
 
-Cifra un archivo y sustituye el archivo original.
+## 5. Escritura y sustitución
 
-**Parámetros:**
-- `path`: ruta del archivo que se desea cifrar.
+Las operaciones utilizan un archivo temporal en el mismo directorio que el archivo original.
 
-**Retorno:**
-- `Path`: ruta del archivo cifrado.
+El proceso general es:
 
-**Excepciones:**
-- `RuntimeError`: si el gestor está cerrado o el archivo cambia durante
-  la operación.
-- `ValueError`: si la ruta no apunta a un archivo normal o la operación
-  no puede procesarse.
+1. Validación de la ruta.
+2. Adquisición del bloqueo.
+3. Registro del estado inicial del archivo.
+4. Procesamiento criptográfico hacia un archivo temporal.
+5. Comprobación de que el archivo original no haya cambiado.
+6. Sustitución mediante `os.replace()`.
 
-## Manager.decrypt_in_place(path)
+Si ocurre un error antes de la sustitución, el archivo original no se reemplaza.
 
-Descifra un archivo y sustituye el archivo original.
+Los temporales se eliminan al terminar la operación.
 
-**Parámetros:**
-- `path`: ruta del archivo cifrado.
-
-**Retorno:**
-- `Path`: ruta del archivo descifrado.
-
-**Excepciones:**
-- `RuntimeError`: si el gestor está cerrado o el archivo cambia durante
-  la operación.
-- `ValueError`: si el archivo cifrado no es válido o la ruta no apunta
-  a un archivo normal.
+## 6. Gestión del gestor
 
 ### `manager.close()`
 
@@ -140,37 +148,40 @@ Cierra el gestor y sobrescribe con ceros su copia mutable de la clave.
 manager.close()
 ```
 
-Después de cerrar el gestor no se pueden realizar nuevas operaciones con él.
+Después de cerrar el gestor no se pueden realizar nuevas operaciones.
 
-Se recomienda utilizar `try/finally` para garantizar el cierre:
+Se recomienda utilizar un gestor de contexto:
 
 ```python
-manager = fscryptography.Manager(key=secret_key)
-
-try:
-    encrypted = manager.file.encrypt(path="documento.pdf")
-    decrypted = manager.file.decrypt(path=encrypted)
-finally:
-    manager.close()
+with crypt_stream.Manager(key=secret_key) as manager:
+    manager.file.encrypt("documento.pdf")
+    manager.file.decrypt("documento.pdf")
 ```
 
-## 6. Excepciones y errores
+El gestor se cierra automáticamente al salir del bloque.
 
-La biblioteca puede generar excepciones cuando:
+## 7. Excepciones y errores
+
+Las operaciones pueden generar excepciones cuando:
 
 - La clave tiene un tipo incorrecto.
-- La clave tiene un tamaño incorrecto.
+- La clave tiene una longitud incorrecta.
 - La cadena Base64 no es válida.
-- El archivo de origen no existe o no puede abrirse.
-- El formato del archivo cifrado no es compatible.
+- El archivo no existe.
+- La ruta no apunta a un archivo normal.
+- El archivo es un enlace simbólico.
+- El archivo cifrado tiene un formato incompatible.
 - El archivo está incompleto o ha sido alterado.
 - La clave utilizada no es la correcta.
 - Se intenta operar con un gestor cerrado.
-- El origen y el destino representan la misma ruta.
+- El archivo cambia durante la operación.
+- No se puede adquirir el bloqueo o acceder al archivo.
 
 Los errores se comunican mediante excepciones de Python.
 
-## 7. Tipos de datos principales
+La clase concreta depende del tipo de error.
+
+## 8. Tipos de datos principales
 
 | Elemento | Tipo |
 |---|---|
@@ -178,23 +189,31 @@ Los errores se comunican mediante excepciones de Python.
 | Clave codificada | `str` |
 | Clave decodificada | `bytes` |
 | Gestor | `Manager` |
-| Rutas | `str` o `Path` |
-| Resultado de `manager.file.encrypt()` | `Path` |
-| Resultado de `manager.file.decrypt()` | `Path` |
+| Ruta de entrada | `str` o `Path` |
+| Resultado de cifrado | `Path` |
+| Resultado de descifrado | `Path` |
 
-## 8. Consideraciones de uso
+## 9. Consideraciones de uso
 
 - El gestor debe cerrarse cuando ya no se necesite.
 - La conservación y protección de las claves es responsabilidad del usuario.
-- La biblioteca cifra el contenido de los archivos, no sus nombres ni las rutas.
-- Los métodos de archivo procesan los datos por bloques, evitando cargar el archivo completo en memoria.
-- La escritura utiliza un archivo temporal y sustituye el destino al finalizar correctamente.
-- La sobrescritura de la copia mutable de la clave no garantiza eliminar todas las copias que puedan existir en memoria.
+- La biblioteca cifra el contenido, no los nombres ni las rutas.
+- Las operaciones procesan los datos por bloques.
+- Los archivos temporales son internos y no constituyen copias permanentes.
+- La sustitución atómica depende de las garantías del sistema de archivos.
+- La sobrescritura de la copia mutable de la clave no garantiza eliminar todas las copias existentes en memoria.
 
-## 9. Componentes de bajo nivel
+## 10. Componentes internos
 
 El módulo `backend` contiene la implementación criptográfica basada en SecretStream de libsodium.
 
-La clase `SecretStreamBackend` está expuesta en el paquete, pero la interfaz recomendada para el uso habitual es `Manager`.
+La clase `SecretStreamBackend` es un componente de bajo nivel.
 
-La API de bajo nivel puede cambiar durante el desarrollo.
+La interfaz recomendada para el uso habitual es:
+
+```python
+manager.file.encrypt(path)
+manager.file.decrypt(path)
+```
+
+Los detalles internos del backend no forman parte de la interfaz de alto nivel estable.
