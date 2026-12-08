@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+import ctypes
+import errno
 
 from nacl.exceptions import RuntimeError as NaClRuntimeError
 
@@ -30,14 +32,66 @@ from nacl.bindings import (
 
 
 
+
 def _publish_no_overwrite(temp_path: Path, output: Path) -> None:
     """Publica un temporal sin reemplazar un destino existente."""
+
+    if hasattr(os, "link"):
+        try:
+            os.link(temp_path, output)
+            return
+        except FileExistsError as exc:
+            raise DestinationExistsError(
+                f"El archivo de destino ya existe: {output}"
+            ) from exc
+
+    # Alternativa para plataformas donde Python no expone os.link.
     try:
-        os.link(temp_path, output)
-    except FileExistsError as exc:
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = libc.renameat2
+    except (OSError, AttributeError) as exc:
+        raise NotImplementedError(
+            "No existe una operación atómica disponible "
+            "para publicar el archivo sin sobrescribir."
+        ) from exc
+
+    renameat2.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    renameat2.restype = ctypes.c_int
+
+    AT_FDCWD = -100
+    RENAME_NOREPLACE = 1
+
+    result = renameat2(
+        AT_FDCWD,
+        os.fsencode(temp_path),
+        AT_FDCWD,
+        os.fsencode(output),
+        RENAME_NOREPLACE,
+    )
+
+    if result == 0:
+        return
+
+    error = ctypes.get_errno()
+
+    if error == errno.EEXIST:
         raise DestinationExistsError(
             f"El archivo de destino ya existe: {output}"
-        ) from exc
+        )
+
+    raise OSError(
+        error,
+        os.strerror(error),
+        str(temp_path),
+        str(output),
+    )
+
 
 class SecretStreamBackend:
 
