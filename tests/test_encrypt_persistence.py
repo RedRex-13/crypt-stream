@@ -1,34 +1,26 @@
-import fscryptography
+import crypt_stream
 
 
 def test_encrypt_with_persisted_key(tmp_path):
-    # Generar una clave nueva.
-    secret_key = fscryptography.key.generate()
+    secret_key = crypt_stream.key.generate()
+    encoded_key = crypt_stream.key.encode(secret_key)
 
-    # Codificarla en Base64 y guardarla.
-    encoded_key = fscryptography.key.encode(secret_key)
     key_file = tmp_path / "secret.key"
     key_file.write_text(encoded_key, encoding="ascii")
 
-    # Crear un archivo original.
     original = tmp_path / "original.txt"
-    original.write_text(
-        "Prueba de cifrado con clave persistente.",
-        encoding="utf-8",
-    )
+    content = b"Prueba de cifrado con clave persistente."
+    original.write_bytes(content)
 
-    encrypted = tmp_path / "original.txt.enc"
+    with crypt_stream.Manager(key=secret_key) as manager:
+        result = manager.file.encrypt(original)
 
-    # Cifrar el archivo.
-    manager = fscryptography.Manager(key=secret_key)
-    manager.encrypt(original, encrypted)
-    manager.close()
+    assert result == original
+    encrypted_content = original.read_bytes()
+    assert encrypted_content != content
 
-    # Recuperar la clave guardada y comprobar que coincide.
-    recovered_key = fscryptography.key.decode(
+    recovered_key = crypt_stream.key.decode(
         key_file.read_text(encoding="ascii")
     )
 
     assert recovered_key == secret_key
-    assert encrypted.exists()
-    assert encrypted.stat().st_size > 0

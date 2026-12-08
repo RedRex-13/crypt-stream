@@ -1,26 +1,48 @@
-from fscryptography import key, Manager
+from pathlib import Path
 import time
-import os
 
-with open("benchmark_5gb.key", "r") as f:
-    secret_key = key.decode(f.read().strip())
+import crypt_stream
 
-manager = Manager(key=secret_key)
 
-start = time.perf_counter()
+SOURCE = Path("prueba_original_5gb.bin")
+KEY_FILE = Path("benchmark_5gb.key")
 
-try:
-    manager.decrypt(
-        "prueba_original_5gb.enc",
-        "prueba_original_5gb_restaurado.bin"
-    )
+
+def main():
+    if not SOURCE.is_file():
+        raise FileNotFoundError(
+            f"No se encuentra el archivo que se va a descifrar: {SOURCE}"
+        )
+
+    if not KEY_FILE.is_file():
+        raise FileNotFoundError(
+            f"No se encuentra la clave: {KEY_FILE}"
+        )
+
+    encoded_key = KEY_FILE.read_text(encoding="ascii").strip()
+    secret_key = crypt_stream.key.decode(encoded_key)
+
+    encrypted_size = SOURCE.stat().st_size
+
+    print(f"Archivo: {SOURCE}")
+    print(f"Tamaño cifrado: {encrypted_size / (1024 ** 3):.2f} GiB")
+    print("Iniciando descifrado in-place...")
+
+    start = time.perf_counter()
+
+    with crypt_stream.Manager(key=secret_key) as manager:
+        manager.file.decrypt(SOURCE)
+
     elapsed = time.perf_counter() - start
-finally:
-    manager.close()
+    restored_size = SOURCE.stat().st_size
+    throughput = encrypted_size / elapsed / (1024 ** 2)
 
-print("\n--- RESULTADOS DEL DESCIFRADO ---")
-print(f"Tiempo: {elapsed:.2f} segundos")
-print(
-    f"Tamaño restaurado: "
-    f"{os.path.getsize('prueba_original_5gb_restaurado.bin') / (1024**3):.3f} GiB"
-)
+    print("Descifrado completado.")
+    print(f"Archivo restaurado: {SOURCE}")
+    print(f"Tamaño restaurado: {restored_size / (1024 ** 3):.2f} GiB")
+    print(f"Tiempo: {elapsed:.2f} segundos")
+    print(f"Velocidad media: {throughput:.2f} MiB/s")
+
+
+if __name__ == "__main__":
+    main()

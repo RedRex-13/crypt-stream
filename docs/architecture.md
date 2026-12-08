@@ -1,113 +1,226 @@
-# Arquitectura de fscryptography
+# Arquitectura de crypt-stream
 
-## 1. Introducción
+## 1. Objetivo
 
-fscryptography es una biblioteca Python para cifrar y descifrar archivos mediante procesamiento por bloques (streaming).
+`crypt_stream` es una biblioteca Python diseñada para cifrar y descifrar archivos mediante streaming autenticado.
 
-Su implementación utiliza XChaCha20-Poly1305 SecretStream, proporcionado por libsodium a través de PyNaCl.
+La arquitectura separa tres responsabilidades:
 
-La arquitectura separa la gestión de claves, la interfaz pública y las operaciones criptográficas.
+- Gestión de claves.
+- Gestión de archivos y operaciones in-place.
+- Procesamiento criptográfico de bajo nivel.
 
-## 2. Organización interna
+El objetivo es mantener un consumo de memoria acotado y evitar que una operación fallida sustituya el archivo original por un resultado incompleto.
 
-El paquete se divide en tres módulos principales:
+## 2. Estructura del proyecto
 
-### key.py
+```text
+src/
+└── crypt_stream/
+    ├── __init__.py
+    ├── backend.py
+    ├── exceptions.py
+    ├── key.py
+    └── manager.py
+```
 
-Responsable de:
+### `key.py`
 
-- Generar claves criptográficas aleatorias.
-- Codificar claves binarias en Base64.
-- Decodificar claves Base64.
-- Validar el tipo y tamaño de las claves.
+Responsable de las operaciones relacionadas con las claves:
 
-### manager.py
+- Generación de claves aleatorias.
+- Codificación Base64.
+- Decodificación Base64.
+- Validación de claves.
 
-Proporciona la interfaz de alto nivel:
+### `backend.py`
 
-- Manager: administra las operaciones criptográficas.
-- FileManager: ofrece operaciones que generan automáticamente la extensión `.enc`.
-- Control del ciclo de vida de la clave.
-- Validación del estado del gestor.
+Contiene la implementación criptográfica de bajo nivel basada en SecretStream de libsodium mediante PyNaCl.
 
-### backend.py
+Se encarga del procesamiento de los datos cifrados y descifrados.
 
-Implementa las operaciones criptográficas:
+### `manager.py`
 
-- Inicialización de SecretStream.
-- Cifrado y descifrado de segmentos.
-- Lectura y escritura por bloques.
-- Validación del formato.
-- Verificación de autenticidad.
-- Gestión de archivos temporales.
-- Sustitución del destino mediante `os.replace()`.
+Coordina las operaciones de archivos.
 
-## 3. Flujo de cifrado
+Responsabilidades:
 
-1. El usuario proporciona una clave y un archivo de origen.
-2. Manager comprueba que continúa abierto.
-3. FileManager o Manager solicita la operación al backend.
-4. El backend inicializa SecretStream.
-5. Se escribe el identificador, la versión y la cabecera.
-6. El archivo se procesa por bloques de 64 KiB.
-7. Cada segmento se cifra y autentica.
-8. Se añade el marcador final autenticado.
-9. El resultado temporal sustituye al destino cuando la operación termina correctamente.
+- Mantener el estado del gestor.
+- Gestionar el ciclo de vida de la clave.
+- Proporcionar la interfaz `manager.file`.
+- Validar los archivos de entrada.
+- Gestionar bloqueos.
+- Crear y limpiar archivos temporales.
+- Comprobar cambios concurrentes.
+- Sustituir el archivo original cuando la operación termina correctamente.
 
-## 4. Flujo de descifrado
+### `exceptions.py`
 
-1. Se comprueba el identificador y la versión.
-2. Se lee la cabecera criptográfica.
-3. Se inicializa SecretStream con la clave proporcionada.
-4. Se leen y autentican los segmentos.
-5. Se comprueba la presencia de TAG_FINAL.
-6. Se rechazan los datos posteriores al marcador final.
-7. El archivo temporal sustituye al destino únicamente si el proceso termina correctamente.
+Contiene las excepciones utilizadas por la biblioteca para comunicar errores.
 
-## 5. Procesamiento por bloques
+### `__init__.py`
 
-El backend utiliza bloques de 64 KiB.
+Define la interfaz de importación pública del paquete.
 
-Este diseño evita cargar el archivo completo en memoria y permite procesar archivos grandes con un consumo de memoria acotado.
+## 3. Flujo de uso
 
-## 6. Gestión de claves
+La interfaz pública habitual es:
 
-Las claves tienen un tamaño de 32 bytes.
+```python
+import crypt_stream
 
-Se pueden representar mediante Base64 para facilitar su transporte y almacenamiento.
+secret_key = crypt_stream.key.generate()
 
-Manager conserva una copia mutable de la clave y sobrescribe esa copia con ceros al ejecutar close().
+with crypt_stream.Manager(key=secret_key) as manager:
+    manager.file.encrypt("documento.pdf")
+    manager.file.decrypt("documento.pdf")
+```
 
-Python no garantiza la eliminación física de todas las copias temporales de una clave.
+El usuario trabaja siempre con la misma ruta.
 
-## 7. Seguridad e integridad
+La biblioteca gestiona internamente los archivos temporales y la sustitución.
 
-SecretStream proporciona autenticación e integridad de los segmentos cifrados.
+## 4. Flujo de cifrado
 
-El backend comprueba la estructura del archivo y el marcador final autenticado.
+El flujo general de cifrado es:
 
-Los archivos incompletos o alterados no deben presentarse como resultados válidos.
+1. Recibir la ruta del archivo.
+2. Comprobar que el gestor está abierto.
+3. Validar que la ruta apunta a un archivo regular y no a un enlace simbólico.
+4. Adquirir el bloqueo exclusivo.
+5. Registrar la información del archivo original.
+6. Crear un archivo temporal en el mismo directorio.
+7. Leer el archivo original por bloques.
+8. Cifrar los bloques mediante SecretStream.
+9. Escribir el resultado en el temporal.
+10. Comprobar que el archivo original no ha cambiado.
+11. Conservar los permisos correspondientes.
+12. Sustituir el archivo original mediante `os.replace()`.
+13. Limpiar los recursos temporales.
 
-## 8. Escritura temporal y atomicidad
+El resultado cifrado ocupa la misma ruta que el archivo original.
 
-Los resultados se preparan en archivos temporales ubicados en el directorio de destino.
+## 5. Flujo de descifrado
 
-Cuando la operación termina correctamente, se utiliza os.replace() para sustituir el destino.
+El flujo de descifrado sigue una estructura equivalente:
 
-Si ocurre un error, el archivo temporal se elimina.
+1. Recibir la ruta del archivo cifrado.
+2. Comprobar que el gestor está abierto.
+3. Validar el archivo.
+4. Adquirir el bloqueo exclusivo.
+5. Registrar la información del archivo original.
+6. Crear un archivo temporal en el mismo directorio.
+7. Leer los datos cifrados por bloques.
+8. Verificar y descifrar cada segmento.
+9. Comprobar la finalización autenticada del flujo.
+10. Comprobar que el archivo original no ha cambiado.
+11. Conservar los permisos correspondientes.
+12. Sustituir el archivo cifrado mediante `os.replace()`.
+13. Limpiar los recursos temporales.
 
-La atomicidad depende de las garantías del sistema de archivos.
+Si la autenticación falla, el resultado temporal no sustituye al archivo cifrado.
 
-## 9. Dependencias
+## 6. Sustitución in-place
 
-- Python 3.10 o superior.
-- PyNaCl.
-- libsodium.
+Las operaciones públicas son:
 
-## 10. Límites de la arquitectura
+```python
+manager.file.encrypt(path)
+manager.file.decrypt(path)
+```
 
-La biblioteca cifra el contenido de los archivos, no sus nombres ni la estructura de directorios.
+Ambas delegan internamente en:
 
-La gestión, conservación y recuperación de claves corresponde al usuario.
+```python
+_manager._transform_in_place(path, encrypt=True)
+_manager._transform_in_place(path, encrypt=False)
+```
 
-La compatibilidad debe validarse individualmente en cada plataforma.
+`_transform_in_place` es un detalle interno de implementación, no una operación pública independiente.
+
+No se proporcionan métodos públicos para cifrar un archivo de origen hacia otro destino.
+
+Tampoco se generan automáticamente archivos con extensión `.enc`.
+
+## 7. Archivos temporales
+
+Los temporales se crean en el mismo directorio que el archivo original.
+
+Esto permite utilizar `os.replace()` dentro del mismo sistema de archivos, evitando depender de movimientos entre volúmenes distintos.
+
+El temporal:
+
+- Se utiliza exclusivamente durante la operación.
+- No es una copia permanente del original.
+- Se elimina cuando termina la operación.
+- No sustituye al original hasta que el procesamiento ha finalizado correctamente.
+
+La sustitución no equivale a un borrado físico seguro del contenido anterior.
+
+## 8. Bloqueos y concurrencia
+
+La biblioteca utiliza un mecanismo de bloqueo exclusivo para coordinar operaciones sobre un archivo.
+
+Se utilizan mecanismos específicos según la plataforma:
+
+- `fcntl` en sistemas POSIX.
+- `msvcrt` en Windows.
+
+El bloqueo permite evitar que dos operaciones cooperantes modifiquen simultáneamente el mismo archivo.
+
+Además, se registra información del archivo antes del procesamiento y se vuelve a comprobar antes de sustituirlo.
+
+Esta comprobación permite detectar modificaciones concurrentes que no estén coordinadas mediante el bloqueo de la biblioteca.
+
+No constituye una protección absoluta frente a cualquier modificación externa o comportamiento del sistema de archivos.
+
+## 9. Detección de cambios
+
+Antes de procesar el archivo se registra una firma basada en atributos del sistema de archivos, incluyendo:
+
+- Dispositivo.
+- Número de inodo.
+- Tamaño.
+- Fecha de modificación.
+- Fecha de cambio de metadatos.
+- Modo de permisos.
+
+Antes de la sustitución se comprueba que la firma continúa siendo compatible con el estado inicial.
+
+Si se detecta un cambio, la operación falla y no sustituye el archivo modificado.
+
+## 10. Gestión de memoria
+
+El procesamiento se realiza por bloques para evitar cargar archivos completos en memoria.
+
+El gestor mantiene una copia mutable de la clave y la sobrescribe con ceros al cerrarse.
+
+Sin embargo, Python y las bibliotecas nativas pueden crear otras copias internas.
+
+Por tanto, no se puede garantizar el borrado absoluto de todos los rastros de la clave de la memoria del proceso.
+
+## 11. Portabilidad
+
+La arquitectura utiliza Python, PyNaCl y mecanismos de bloqueo específicos para cada plataforma.
+
+Las plataformas objetivo son:
+
+- GNU/Linux.
+- Windows.
+- macOS.
+- Termux en Android.
+
+Cada plataforma debe validarse mediante pruebas específicas.
+
+## 12. Límites de la arquitectura
+
+La biblioteca opera sobre archivos individuales.
+
+No implementa:
+
+- Cifrado de nombres de archivo.
+- Cifrado de rutas.
+- Cifrado recursivo de directorios.
+- Gestión automática de copias de seguridad.
+- Almacenamiento seguro de claves.
+- Borrado físico garantizado de los datos originales.

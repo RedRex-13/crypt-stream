@@ -8,8 +8,8 @@ from nacl.bindings import (
 )
 from nacl.utils import random
 
-from fscryptography.backend import SecretStreamBackend
-from fscryptography.exceptions import AuthenticationError, InvalidFileError
+from crypt_stream.backend import SecretStreamBackend
+from crypt_stream.exceptions import AuthenticationError, InvalidFileError
 
 
 @pytest.fixture

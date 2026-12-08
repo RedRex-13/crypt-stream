@@ -1,7 +1,8 @@
-
 import pytest
 
-from fscryptography.manager import Manager
+from crypt_stream.manager import Manager
+from crypt_stream.backend import SecretStreamBackend
+from crypt_stream.exceptions import AuthenticationError
 
 
 KEY = b"0123456789abcdef0123456789abcdef"
@@ -13,42 +14,41 @@ def test_encrypt_and_decrypt_in_place(tmp_path):
 
     file_path.write_bytes(original)
 
-    manager = Manager(KEY)
+    with Manager(KEY) as manager:
+        result = manager.file.encrypt(file_path)
 
-    manager.encrypt_in_place(file_path)
+        assert result == file_path
 
-    encrypted = file_path.read_bytes()
-    assert encrypted != original
+        encrypted = file_path.read_bytes()
+        assert encrypted != original
 
-    manager.decrypt_in_place(file_path)
+        result = manager.file.decrypt(file_path)
 
-    assert file_path.read_bytes() == original
-
-    manager.close()
+        assert result == file_path
+        assert file_path.read_bytes() == original
 
 
 def test_failed_decrypt_preserves_original(tmp_path):
     file_path = tmp_path / "documento.enc"
-
-    manager_correct = Manager(KEY)
-    manager_correct.encrypt_in_place if False else None
-
-    # Crear un archivo cifrado válido.
     source = tmp_path / "source.txt"
-    source.write_bytes(b"Contenido que debe permanecer protegido")
-    manager_correct.encrypt(source, file_path)
+
+    source.write_bytes(
+        b"Contenido que debe permanecer protegido"
+    )
+
+    backend = SecretStreamBackend()
+    backend.encrypt_file(source, file_path, KEY)
 
     original_encrypted = file_path.read_bytes()
 
-    manager_wrong = Manager(b"abcdef0123456789abcdef0123456789")
+    wrong_key = b"abcdef0123456789abcdef0123456789"
 
-    with pytest.raises(Exception):
-        manager_wrong.decrypt_in_place(file_path)
+    with Manager(wrong_key) as manager:
+        with pytest.raises(AuthenticationError):
+            manager.file.decrypt(file_path)
 
     assert file_path.read_bytes() == original_encrypted
 
-    manager_correct.close()
-    manager_wrong.close()
 
 def test_reject_symlink(tmp_path):
     real_file = tmp_path / "real.txt"
@@ -57,19 +57,17 @@ def test_reject_symlink(tmp_path):
     real_file.write_text("contenido")
     link_file.symlink_to(real_file)
 
-    manager = Manager(KEY)
-
-    with pytest.raises(ValueError):
-        manager.encrypt_in_place(link_file)
+    with Manager(KEY) as manager:
+        with pytest.raises(ValueError):
+            manager.file.encrypt(link_file)
 
     assert real_file.read_text() == "contenido"
 
-    manager.close()
 
-
-def test_detects_file_changed_during_encryption(tmp_path, monkeypatch):
-    from fscryptography.backend import SecretStreamBackend
-
+def test_detects_file_changed_during_encryption(
+    tmp_path,
+    monkeypatch,
+):
     file_path = tmp_path / "documento.txt"
     original = b"Contenido original"
     file_path.write_bytes(original)
@@ -89,15 +87,15 @@ def test_detects_file_changed_during_encryption(tmp_path, monkeypatch):
         encrypt_and_modify,
     )
 
-    manager = Manager(KEY)
+    with Manager(KEY) as manager:
+        with pytest.raises(RuntimeError, match="ha cambiado"):
+            manager.file.encrypt(file_path)
 
-    with pytest.raises(RuntimeError, match="ha cambiado"):
-        manager.encrypt_in_place(file_path)
-
-    # La modificación externa permanece; nuestro cifrado no la sustituye.
     assert file_path.read_bytes() == original + b" cambio externo"
 
-    # No debe quedar ningún temporal abandonado.
-    assert list(tmp_path.glob(".documento.txt.*.tmp")) == []
-
-    manager.close()
+    # No debe quedar ningún directorio temporal abandonado.
+    temporary_entries = [
+        path for path in tmp_path.glob(".documento.txt.*")
+        if path.is_dir()
+    ]
+    assert temporary_entries == []

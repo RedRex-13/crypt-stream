@@ -1,37 +1,25 @@
 import pytest
-import fscryptography
-from nacl.exceptions import CryptoError
-from fscryptography.exceptions import AuthenticationError
+
+import crypt_stream
+from crypt_stream.exceptions import AuthenticationError
+
 
 def test_reject_wrong_key(tmp_path):
-    correct_key = fscryptography.key.generate()
-    wrong_key = fscryptography.key.generate()
+    correct_key = crypt_stream.key.generate()
+    wrong_key = crypt_stream.key.generate()
 
     original = tmp_path / "original.txt"
-    encrypted = tmp_path / "original.txt.enc"
-    output = tmp_path / "wrong_key.dec"
+    content = "Contenido protegido con una clave específica.".encode("utf-8")
+    original.write_bytes(content)
 
-    original.write_text(
-        "Contenido protegido con una clave específica.",
-        encoding="utf-8",
-    )
+    with crypt_stream.Manager(key=correct_key) as manager:
+        manager.file.encrypt(original)
 
-    # Cifrar utilizando la clave correcta.
-    manager = fscryptography.Manager(key=correct_key)
+    encrypted_content = original.read_bytes()
 
-    try:
-        manager.encrypt(original, encrypted)
-    finally:
-        manager.close()
-
-    # Intentar descifrar utilizando una clave diferente.
-    manager = fscryptography.Manager(key=wrong_key)
-
-    try:
+    with crypt_stream.Manager(key=wrong_key) as manager:
         with pytest.raises(AuthenticationError):
-            manager.decrypt(encrypted, output)
+            manager.file.decrypt(original)
 
-        assert not output.exists()
-
-    finally:
-        manager.close()
+    # La operación fallida no debe modificar el archivo cifrado.
+    assert original.read_bytes() == encrypted_content

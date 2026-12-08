@@ -1,46 +1,64 @@
+
+from pathlib import Path
 import time
-import threading
-import psutil
-import os
-from fscryptography import key, Manager
 
-SOURCE = "prueba_original_5gb.bin"
-DESTINATION = "prueba_original_5gb.enc"
+import crypt_stream
 
-secret_key = key.generate()
 
-with open("benchmark_5gb.key", "w") as f:
-    f.write(key.encode(secret_key))
+SOURCE = Path("prueba_original_5gb.bin")
+KEY_FILE = Path("benchmark_5gb.key")
 
-manager = Manager(key=secret_key)
 
-process = psutil.Process(os.getpid())
-peak_memory = [process.memory_info().rss / (1024 ** 2)]
-running = True
+def main():
+    if not SOURCE.is_file():
+        raise FileNotFoundError(
+            f"No se encuentra el archivo de prueba: {SOURCE}"
+        )
 
-def monitor():
-    while running:
-        memory = process.memory_info().rss / (1024 ** 2)
-        peak_memory[0] = max(peak_memory[0], memory)
-        time.sleep(0.01)
+    if KEY_FILE.exists():
+        raise FileExistsError(
+            f"Ya existe {KEY_FILE}. No se sobrescribirá para evitar "
+            "perder una clave anterior."
+        )
 
-thread = threading.Thread(target=monitor)
-thread.start()
+    file_size = SOURCE.stat().st_size
+    secret_key = crypt_stream.key.generate()
 
-initial_memory = process.memory_info().rss / (1024 ** 2)
-start = time.perf_counter()
+    # Guardamos la clave codificada para poder descifrar el archivo
+    # posteriormente con decrypt_benchmark_5gb.py.
+    KEY_FILE.write_text(
+        crypt_stream.key.encode(secret_key),
+        encoding="ascii",
+    )
 
-try:
-    manager.encrypt(SOURCE, DESTINATION)
+    print(f"Archivo: {SOURCE}")
+    print(f"Tamaño: {file_size / (1024 ** 3):.2f} GiB")
+    print("Iniciando cifrado in-place...")
+
+    start = time.perf_counter()
+
+    try:
+        with crypt_stream.Manager(key=secret_key) as manager:
+            manager.file.encrypt(SOURCE)
+
+    except Exception:
+        # Si el cifrado falla, conservamos la clave para permitir
+        # investigar el estado del archivo y evitar perderla.
+        print("El cifrado ha fallado.")
+        print(f"La clave se conserva en: {KEY_FILE}")
+        raise
+
     elapsed = time.perf_counter() - start
-finally:
-    running = False
-    thread.join()
-    manager.close()
+    throughput = file_size / elapsed / (1024 ** 2)
 
-print("\n--- RESULTADOS DEL CIFRADO ---")
-print(f"Tiempo: {elapsed:.2f} segundos")
-print(f"Memoria inicial: {initial_memory:.2f} MB")
-print(f"Pico de memoria: {peak_memory[0]:.2f} MB")
-print(f"Aumento máximo: {peak_memory[0] - initial_memory:.2f} MB")
-print(f"Tamaño cifrado: {os.path.getsize(DESTINATION) / (1024**3):.3f} GiB")
+    print("Cifrado completado.")
+    print(f"Archivo cifrado: {SOURCE}")
+    print(f"Tiempo: {elapsed:.2f} segundos")
+    print(f"Velocidad media: {throughput:.2f} MiB/s")
+    print(f"Clave guardada en: {KEY_FILE}")
+    print()
+    print("IMPORTANTE: protege la clave. Sin ella no podrás descifrar el archivo.")
+
+
+if __name__ == "__main__":
+    main()

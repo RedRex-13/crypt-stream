@@ -1,35 +1,30 @@
-
-import filecmp
 import os
+import filecmp
 
-import fscryptography
+import crypt_stream
 
 
 def test_real_file_types(tmp_path):
-    manager = fscryptography.Manager(
-        key=fscryptography.key.generate()
-    )
-
     files = {
         "original.txt": b"Contenido de prueba con texto normal.",
         "large.bin": os.urandom(10 * 1024 * 1024),
         "empty.txt": b"",
     }
 
-    try:
+    with crypt_stream.Manager(
+        key=crypt_stream.key.generate()
+    ) as manager:
+
         for filename, content in files.items():
             source = tmp_path / filename
-            encrypted = tmp_path / f"{filename}.enc"
-            decrypted = tmp_path / f"{filename}.dec"
-
             source.write_bytes(content)
 
-            manager.encrypt(source, encrypted)
-            manager.decrypt(encrypted, decrypted)
+            manager.file.encrypt(source)
 
-            assert encrypted.exists()
-            assert decrypted.exists()
-            assert filecmp.cmp(source, decrypted, shallow=False)
+            encrypted_content = source.read_bytes()
+            assert encrypted_content != content or content == b""
 
-    finally:
-        manager.close()
+            manager.file.decrypt(source)
+
+            assert source.exists()
+            assert source.read_bytes() == content

@@ -4,7 +4,7 @@ import os
 import pytest
 from nacl.bindings import crypto_secretstream_xchacha20poly1305_keygen
 
-from fscryptography.backend import SecretStreamBackend
+from crypt_stream.backend import SecretStreamBackend
 
 
 @pytest.mark.parametrize(

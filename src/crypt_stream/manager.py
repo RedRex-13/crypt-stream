@@ -1,4 +1,3 @@
-
 """Interfaz de alto nivel para cifrar y descifrar archivos."""
 
 import os
@@ -6,11 +5,13 @@ import stat
 import tempfile
 import time
 
+from .exceptions import InvalidKeyError
 from contextlib import contextmanager
 from pathlib import Path
 
 from .backend import SecretStreamBackend
 from . import key as key_utils
+
 
 # ============================================================
 # BLOQUEO MULTIPLATAFORMA
@@ -29,25 +30,13 @@ _IS_WINDOWS = os.name == "nt"
 
 @contextmanager
 def _exclusive_file_lock(lock_path: Path):
-    """
-    Adquiere un bloqueo exclusivo entre procesos.
-
-    Linux/macOS:
-        Utiliza fcntl.flock.
-
-    Windows:
-        Utiliza msvcrt.locking sobre el primer byte.
-
-    El archivo de bloqueo permanece en el directorio
-    después de liberar el bloqueo.
-    """
+    """Adquiere un bloqueo exclusivo entre procesos."""
 
     flags = os.O_CREAT | os.O_RDWR
     flags |= getattr(os, "O_BINARY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
 
     fd = os.open(lock_path, flags, 0o600)
-
     locked = False
 
     try:
@@ -63,7 +52,6 @@ def _exclusive_file_lock(lock_path: Path):
             os.fsync(fd)
 
         if _IS_WINDOWS:
-            # Windows necesita bloquear una región de un byte.
             while True:
                 os.lseek(fd, 0, os.SEEK_SET)
 
@@ -75,11 +63,8 @@ def _exclusive_file_lock(lock_path: Path):
                     )
                     locked = True
                     break
-
                 except OSError:
-                    # Esperar mientras otro proceso tenga el bloqueo.
                     time.sleep(0.1)
-
         else:
             _fcntl.flock(fd, _fcntl.LOCK_EX)
             locked = True
@@ -91,7 +76,6 @@ def _exclusive_file_lock(lock_path: Path):
             if locked:
                 if _IS_WINDOWS:
                     os.lseek(fd, 0, os.SEEK_SET)
-
                     _msvcrt.locking(
                         fd,
                         _msvcrt.LK_UNLCK,
@@ -99,7 +83,6 @@ def _exclusive_file_lock(lock_path: Path):
                     )
                 else:
                     _fcntl.flock(fd, _fcntl.LOCK_UN)
-
         finally:
             os.close(fd)
 
@@ -109,52 +92,26 @@ def _exclusive_file_lock(lock_path: Path):
 # ============================================================
 
 class FileManager:
-    """Gestiona las operaciones de cifrado y descifrado."""
+    """Gestiona el cifrado y descifrado de archivos."""
 
     def __init__(self, manager):
         self._manager = manager
 
     def encrypt(self, path: str | Path) -> Path:
-        """Cifra un archivo y genera un archivo con extensión .enc."""
+        """Cifra el archivo y sustituye su contenido original."""
 
-        source = Path(path)
-        destination = Path(str(source) + ".enc")
-
-        self._manager._ensure_open()
-
-        backend = SecretStreamBackend()
-
-        backend.encrypt_file(
-            source,
-            destination,
-            bytes(self._manager._key),
+        return self._manager._transform_in_place(
+            path,
+            encrypt=True,
         )
-
-        return destination
 
     def decrypt(self, path: str | Path) -> Path:
-        """Descifra un archivo .enc y recupera su nombre original."""
+        """Descifra el archivo y sustituye su contenido original."""
 
-        source = Path(path)
-
-        if source.suffix != ".enc":
-            raise ValueError(
-                "El archivo debe tener extensión .enc"
-            )
-
-        destination = source.with_suffix("")
-
-        self._manager._ensure_open()
-
-        backend = SecretStreamBackend()
-
-        backend.decrypt_file(
-            source,
-            destination,
-            bytes(self._manager._key),
+        return self._manager._transform_in_place(
+            path,
+            encrypt=False,
         )
-
-        return destination
 
 
 # ============================================================
@@ -170,77 +127,22 @@ class Manager:
         elif isinstance(key, bytes):
             key_bytes = key
         else:
-            raise TypeError("La clave debe ser de tipo bytes o str en Base64")
+            raise TypeError(
+                "La clave debe ser de tipo bytes o str en Base64"
+            )
 
         if len(key_bytes) != 32:
-            raise ValueError("La clave debe tener exactamente 32 bytes")
+            raise InvalidKeyError(
+                "La clave debe tener exactamente 32 bytes"
+            )
 
         self._key = bytearray(key_bytes)
         self.file = FileManager(self)
         self._closed = False
 
-    # --------------------------------------------------------
-    # CIFRADO Y DESCIFRADO NORMAL
-    # --------------------------------------------------------
-
-    def encrypt(
-        self,
-        source: str | Path,
-        destination: str | Path,
-    ) -> None:
-        """Cifra un archivo indicando el destino manualmente."""
-
-        self._ensure_open()
-
-        backend = SecretStreamBackend()
-
-        backend.encrypt_file(
-            source,
-            destination,
-            bytes(self._key),
-        )
-
-    def decrypt(
-        self,
-        source: str | Path,
-        destination: str | Path,
-    ) -> None:
-        """Descifra un archivo indicando el destino manualmente."""
-
-        self._ensure_open()
-
-        backend = SecretStreamBackend()
-
-        backend.decrypt_file(
-            source,
-            destination,
-            bytes(self._key),
-        )
-
-    # --------------------------------------------------------
-    # OPERACIONES IN-PLACE
-    # --------------------------------------------------------
-
-    def encrypt_in_place(self, path: str | Path) -> Path:
-        """Cifra un archivo y sustituye el original."""
-
-        return self._transform_in_place(
-            path,
-            encrypt=True,
-        )
-
-    def decrypt_in_place(self, path: str | Path) -> Path:
-        """Descifra un archivo y sustituye el original."""
-
-        return self._transform_in_place(
-            path,
-            encrypt=False,
-        )
-
-    # --------------------------------------------------------
-    # TRANSFORMACIÓN CON BLOQUEO
-    # --------------------------------------------------------
-
+    # ========================================================
+    # TRANSFORMACIÓN IN-PLACE
+    # ========================================================
 
     def _transform_in_place(
         self,
@@ -251,12 +153,8 @@ class Manager:
         """
         Transforma un archivo de forma segura.
 
-        Utiliza un archivo auxiliar de bloqueo para evitar
-        transformaciones simultáneas del mismo archivo.
-
-        La transformación se realiza dentro de un directorio
-        temporal privado. El archivo original solo se sustituye
-        después de completar y verificar la operación.
+        El original solo se sustituye después de completar
+        correctamente la transformación.
         """
 
         self._ensure_open()
@@ -285,8 +183,6 @@ class Manager:
 
             original_mode = stat.S_IMODE(info.st_mode)
 
-            # Directorio privado para evitar colisiones con el
-            # archivo temporal interno que crea el backend.
             with tempfile.TemporaryDirectory(
                 dir=target.parent,
                 prefix=f".{target.name}.",
@@ -312,7 +208,6 @@ class Manager:
                         key,
                     )
 
-                # Comprobar que el original no ha cambiado.
                 current_info = target.lstat()
 
                 if not stat.S_ISREG(current_info.st_mode):
@@ -336,14 +231,11 @@ class Manager:
                         "la operación. No se ha sustituido."
                     )
 
-                # Conservar los permisos originales.
                 os.chmod(
                     transformed_path,
                     original_mode,
                 )
 
-                # Sustituir el original únicamente después
-                # de completar y verificar la transformación.
                 os.replace(
                     transformed_path,
                     target,
@@ -351,12 +243,12 @@ class Manager:
 
             return target
 
-    # --------------------------------------------------------
+    # ========================================================
     # CIERRE Y GESTIÓN DE CLAVES
-    # --------------------------------------------------------
+    # ========================================================
 
     def close(self) -> None:
-        """Cierra el gestor e invalida su clave."""
+        """Cierra el gestor e invalida su copia mutable de la clave."""
 
         if self._closed:
             return

@@ -1,113 +1,210 @@
-# Seguridad de fscryptography
 
-## 1. Objetivo de seguridad
+# Seguridad de crypt-stream
 
-fscryptography proporciona cifrado autenticado para el contenido de archivos.
+## 1. Objetivo
 
-Utiliza XChaCha20-Poly1305 SecretStream mediante PyNaCl y libsodium.
+`crypt_stream` proporciona cifrado autenticado de archivos mediante streaming.
 
-Sus objetivos principales son:
+Utiliza XChaCha20-Poly1305 SecretStream de libsodium a través de PyNaCl.
 
-- Proteger la confidencialidad del contenido.
-- Detectar modificaciones en los datos cifrados.
-- Detectar archivos incompletos.
-- Rechazar claves incorrectas.
-- Evitar presentar resultados parciales como archivos completos.
+El objetivo es proteger la confidencialidad e integridad del contenido de los archivos.
 
-## 2. Algoritmo criptográfico
+La biblioteca no sustituye un sistema completo de gestión de secretos ni el cifrado del almacenamiento.
 
-La biblioteca utiliza XChaCha20-Poly1305 SecretStream.
+## 2. Construcción criptográfica
 
-Este mecanismo proporciona:
+La implementación utiliza SecretStream con XChaCha20-Poly1305.
 
-- Cifrado autenticado.
-- Verificación de integridad.
-- Procesamiento secuencial de segmentos.
-- Identificación del segmento final.
+Esta construcción proporciona:
+
+- Confidencialidad de los datos.
+- Autenticación de los segmentos.
+- Detección de modificaciones.
+- Detección de segmentos incompletos.
+- Verificación de la finalización del flujo.
+
+La seguridad depende también de la generación, conservación y utilización correcta de las claves.
 
 ## 3. Generación de claves
 
-Las claves se generan mediante `secrets.token_bytes()`.
+Las claves se generan mediante un generador criptográficamente seguro.
 
-El tamaño requerido es de 32 bytes.
+La longitud de clave utilizada es de 32 bytes.
 
-Cada clave debe tratarse como un secreto independiente.
+```python
+import crypt_stream
 
-La biblioteca no proporciona actualmente un mecanismo de recuperación de claves perdidas.
+secret_key = crypt_stream.key.generate()
+```
 
-## 4. Codificación Base64
+No se deben utilizar contraseñas directamente como claves.
 
-La biblioteca permite representar las claves mediante Base64.
+Si se desea derivar una clave a partir de una contraseña, debe utilizarse un mecanismo de derivación de claves adecuado. Esa funcionalidad debe implementarse y documentarse de forma explícita antes de formar parte de la API.
 
-Base64 no es cifrado ni proporciona confidencialidad.
+## 4. Almacenamiento de claves
 
-Cualquier persona que obtenga una clave codificada puede recuperar su representación binaria.
+La clave es necesaria para recuperar el contenido cifrado.
 
-Las claves deben almacenarse utilizando mecanismos de protección adecuados.
+Debe almacenarse de forma segura e independiente de los archivos cifrados.
 
-## 5. Gestión de claves en memoria
+No se recomienda:
 
-Manager conserva una copia mutable de la clave mediante `bytearray`.
+- Guardar claves junto a los archivos cifrados.
+- Incluir claves en el código fuente.
+- Subir claves a repositorios públicos.
+- Compartir claves mediante canales inseguros.
+- Imprimir claves en registros o mensajes de error.
 
-Al ejecutar `manager.close()`, esa copia se sobrescribe con ceros.
+La codificación Base64 no protege una clave.
 
-Esta operación no garantiza la eliminación física de todas las copias existentes en memoria.
+```python
+encoded_key = crypt_stream.key.encode(secret_key)
+```
 
-Python y las bibliotecas criptográficas nativas pueden mantener copias temporales que no están bajo el control directo de Manager.
+Cualquier persona que obtenga el texto Base64 puede recuperar la clave mediante decodificación.
 
-## 6. Integridad de los archivos
+## 5. Autenticación e integridad
 
-Cada segmento se autentica durante el descifrado.
+El descifrado verifica la autenticidad de los segmentos.
 
-La biblioteca también comprueba:
+Si se detecta una clave incorrecta, una modificación de los datos o un flujo incompleto, la operación debe fallar.
 
-- El identificador del formato.
-- La versión.
-- La cabecera criptográfica.
-- La autenticidad de los segmentos.
-- La presencia del marcador final.
-- La ausencia de datos posteriores al marcador final.
+La biblioteca no debe entregar un archivo parcialmente descifrado como si fuera un resultado válido.
 
-Una operación fallida no debe producir un archivo de destino presentado como válido.
+El marcador de finalización autenticado es necesario para considerar completo el flujo.
 
-## 7. Protección de archivos originales
+## 6. Sustitución de archivos
 
-El cifrado y el descifrado utilizan archivos temporales.
+Las operaciones públicas son:
 
-El destino se sustituye mediante `os.replace()` cuando la operación termina correctamente.
+```python
+manager.file.encrypt(path)
+manager.file.decrypt(path)
+```
 
-El archivo de origen se conserva.
+Ambas sustituyen el contenido del mismo archivo.
 
-La atomicidad de la sustitución depende de las garantías del sistema de archivos.
+Para evitar reemplazar el original con un resultado parcial, la biblioteca utiliza un archivo temporal.
 
-## 8. Información que no se protege
+La sustitución se realiza mediante `os.replace()` después de completar correctamente el procesamiento y las comprobaciones correspondientes.
 
-La biblioteca cifra el contenido, pero no oculta:
+Si la operación falla antes de la sustitución, el archivo original no se reemplaza.
 
-- Nombres de archivos.
+Durante una operación, el archivo temporal puede contener datos en claro o cifrados, dependiendo de si se está cifrando o descifrando.
+
+Por este motivo, el directorio temporal debe estar en un sistema de archivos con permisos y controles de acceso adecuados.
+
+## 7. Límites de la sustitución
+
+La sustitución mediante `os.replace()` no garantiza un borrado físico irrecuperable de los datos anteriores.
+
+Pueden existir copias o rastros en:
+
+- SSD.
+- Sistemas de archivos con copy-on-write.
+- Snapshots.
+- Copias de seguridad.
+- Cachés del sistema.
+- Sistemas de journaling.
+- Dispositivos de almacenamiento que reasignan bloques.
+
+Por tanto, no debe describirse el cifrado in-place como un mecanismo de borrado seguro.
+
+## 8. Bloqueos y modificaciones concurrentes
+
+La biblioteca utiliza bloqueos para coordinar operaciones cooperantes sobre un mismo archivo.
+
+También comprueba determinados atributos del archivo antes de sustituirlo.
+
+Estas comprobaciones ayudan a detectar modificaciones concurrentes.
+
+No garantizan protección absoluta frente a procesos externos que no respeten el bloqueo, modificaciones maliciosas o todas las condiciones de carrera posibles del sistema operativo.
+
+## 9. Rutas y enlaces simbólicos
+
+La implementación valida las rutas antes de operar.
+
+Los enlaces simbólicos no se aceptan como archivos de entrada válidos.
+
+La biblioteca está diseñada para trabajar con archivos regulares.
+
+El usuario debe evitar operar sobre archivos en directorios controlados por terceros o en ubicaciones donde otros procesos puedan sustituir las rutas de forma maliciosa.
+
+## 10. Gestión de memoria
+
+El gestor conserva una copia mutable de la clave.
+
+Al cerrar el gestor, esa copia se sobrescribe con ceros.
+
+```python
+with crypt_stream.Manager(key=secret_key) as manager:
+    manager.file.encrypt("documento.pdf")
+```
+
+Esta medida reduce el tiempo durante el cual permanece disponible esa copia concreta.
+
+Sin embargo, no garantiza que todas las copias de la clave hayan desaparecido de la memoria.
+
+Python, PyNaCl, libsodium y el propio entorno de ejecución pueden mantener otras copias.
+
+## 11. Metadatos no protegidos
+
+La biblioteca cifra el contenido de los archivos.
+
+No cifra automáticamente:
+
+- Nombres de archivo.
 - Rutas.
+- Nombres de directorios.
 - Estructura de directorios.
-- Tamaño aproximado del contenido.
-- Información estructural del formato.
+- Permisos del sistema de archivos.
+- Fechas y otros metadatos externos.
+- Tamaño aproximado del archivo.
 
-## 9. Responsabilidades del usuario
+Si es necesario proteger también estos datos, debe utilizarse una solución adicional.
 
-El usuario debe:
+## 12. Gestión de errores
 
-- Proteger las claves.
-- Mantener copias de seguridad.
-- Evitar compartir claves junto con archivos cifrados.
-- Comprobar la integridad de los archivos recuperados.
-- Utilizar entornos de almacenamiento confiables.
+Ante errores de autenticación, truncamiento, formato incompatible o problemas de acceso, la operación debe fallar.
 
-## 10. Limitaciones
+El archivo original no debe sustituirse por un resultado incompleto.
 
-La biblioteca no sustituye:
+Los errores no deben incluir claves ni contenido sensible del archivo.
 
-- Un sistema de gestión de secretos.
-- Un sistema de copias de seguridad.
-- Un mecanismo de control de acceso.
-- Una auditoría criptográfica independiente.
+## 13. Modelo de amenazas
 
-La compatibilidad y seguridad deben validarse en cada plataforma antes de utilizar la biblioteca con información importante.
+La biblioteca está orientada a proteger la confidencialidad e integridad del contenido frente a quien no dispone de la clave.
 
+No pretende proteger frente a:
+
+- Malware ejecutado con permisos suficientes.
+- Un sistema operativo comprometido.
+- Acceso a la clave.
+- Captura de la clave mientras se utiliza.
+- Modificaciones maliciosas de la implementación.
+- Acceso físico al dispositivo sin protección adicional.
+- Recuperación de bloques antiguos del almacenamiento.
+- Exposición de nombres, rutas y otros metadatos.
+
+## 14. Buenas prácticas
+
+Se recomienda:
+
+1. Generar claves mediante `key.generate()`.
+2. Almacenar las claves de forma segura.
+3. No compartir claves junto con archivos cifrados.
+4. Mantener copias de seguridad protegidas.
+5. Utilizar sistemas de archivos con permisos adecuados.
+6. Mantener Python, PyNaCl y libsodium actualizados.
+7. No interrumpir deliberadamente las operaciones.
+8. Probar la recuperación de archivos antes de utilizar la biblioteca con datos importantes.
+9. No asumir que la sustitución in-place equivale a un borrado físico seguro.
+10. Mantener copias de seguridad independientes cuando los datos sean importantes.
+
+## 15. Alcance de las garantías
+
+Las garantías descritas dependen de la implementación, de las bibliotecas criptográficas utilizadas y del comportamiento del sistema operativo y del sistema de archivos.
+
+La biblioteca no debe considerarse auditada criptográficamente por el mero hecho de utilizar libsodium.
+
+Antes de utilizarla para proteger información crítica, se recomienda realizar una revisión independiente de seguridad y pruebas en las plataformas objetivo.

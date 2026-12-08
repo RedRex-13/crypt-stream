@@ -1,7 +1,7 @@
 
 import pytest
 
-from fscryptography import key
+from crypt_stream import key
 
 def test_generate_returns_32_bytes():
     secret_key = key.generate()

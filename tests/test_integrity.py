@@ -1,43 +1,37 @@
-
 import pytest
-import fscryptography
-from fscryptography.exceptions import AuthenticationError
+
+import crypt_stream
+from crypt_stream.exceptions import AuthenticationError
+
 
 def test_reject_tampered_file(tmp_path):
-    secret_key = fscryptography.key.generate()
-    manager = fscryptography.Manager(key=secret_key)
+    secret_key = crypt_stream.key.generate()
 
     original = tmp_path / "original.txt"
-    encrypted = tmp_path / "original.txt.enc"
-    tampered = tmp_path / "original_tampered.enc"
-    output = tmp_path / "original_tampered.dec"
+    content = "Contenido para comprobar la integridad criptográfica.".encode("utf-8")
+    original.write_bytes(content)
 
-    original.write_text(
-        "Contenido para comprobar la integridad criptográfica.",
-        encoding="utf-8",
-    )
+    with crypt_stream.Manager(key=secret_key) as manager:
+        manager.file.encrypt(original)
 
-    try:
-        # Cifrar el archivo original.
-        manager.encrypt(original, encrypted)
+    # Guardar una copia del cifrado para comprobar que no se modifica.
+    encrypted_content = original.read_bytes()
 
-        # Copiar el archivo cifrado.
-        tampered.write_bytes(encrypted.read_bytes())
+    # Alterar un byte del contenido cifrado.
+    with original.open("r+b") as file:
+        file.seek(29)
+        byte = file.read(1)
+        assert byte, "No hay contenido cifrado que modificar"
 
-        # Alterar un byte del contenido cifrado.
-        with tampered.open("r+b") as file:
-            file.seek(29)
-            byte = file.read(1)
-            assert byte, "No hay contenido cifrado que modificar"
+        file.seek(29)
+        file.write(bytes([byte[0] ^ 1]))
 
-            file.seek(29)
-            file.write(bytes([byte[0] ^ 1]))
+    tampered_content = original.read_bytes()
+    assert tampered_content != encrypted_content
 
-        # El descifrado debe detectar la alteración.
+    with crypt_stream.Manager(key=secret_key) as manager:
         with pytest.raises(AuthenticationError):
-            manager.decrypt(tampered, output)
+            manager.file.decrypt(original)
 
-            assert not output.exists()
-
-    finally:
-        manager.close()
+    # El archivo manipulado debe permanecer intacto tras el fallo.
+    assert original.read_bytes() == tampered_content

@@ -1,37 +1,27 @@
 import pytest
-import fscryptography
+
+import crypt_stream
 
 
 def test_reject_truncated_file(tmp_path):
-    secret_key = fscryptography.key.generate()
-    manager = fscryptography.Manager(key=secret_key)
+    secret_key = crypt_stream.key.generate()
 
     original = tmp_path / "original.txt"
-    encrypted = tmp_path / "original.txt.enc"
-    truncated = tmp_path / "original_truncated.enc"
-    output = tmp_path / "original_truncated.dec"
+    content = b"Contenido para comprobar archivos cifrados incompletos."
+    original.write_bytes(content)
 
-    original.write_text(
-        "Contenido para comprobar archivos cifrados incompletos.",
-        encoding="utf-8",
-    )
+    with crypt_stream.Manager(key=secret_key) as manager:
+        manager.file.encrypt(original)
 
-    try:
-        # Crear el archivo cifrado.
-        manager.encrypt(original, encrypted)
+    encrypted_content = original.read_bytes()
 
-        # Copiarlo y eliminar los últimos 10 bytes.
-        truncated.write_bytes(encrypted.read_bytes())
+    # Eliminar los últimos 10 bytes del archivo cifrado.
+    truncated_content = encrypted_content[:-10]
+    original.write_bytes(truncated_content)
 
-        with truncated.open("r+b") as file:
-            file.seek(-10, 2)
-            file.truncate()
-
-        # El descifrado debe rechazar el archivo incompleto.
+    with crypt_stream.Manager(key=secret_key) as manager:
         with pytest.raises(Exception):
-            manager.decrypt(truncated, output)
+            manager.file.decrypt(original)
 
-        assert not output.exists()
-
-    finally:
-        manager.close()
+    # El archivo truncado debe conservarse tras el error.
+    assert original.read_bytes() == truncated_content

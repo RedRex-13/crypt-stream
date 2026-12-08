@@ -1,8 +1,8 @@
 
 import pytest
 
-from fscryptography.exceptions import (
-    FsCryptographyError,
+from crypt_stream.exceptions import (
+    CryptStreamError,
     InvalidKeyError,
     InvalidFileError,
     AuthenticationError,
@@ -11,10 +11,10 @@ from fscryptography.exceptions import (
 
 
 def test_exception_hierarchy():
-    assert issubclass(InvalidKeyError, FsCryptographyError)
-    assert issubclass(InvalidFileError, FsCryptographyError)
+    assert issubclass(InvalidKeyError, CryptStreamError)
+    assert issubclass(InvalidFileError, CryptStreamError)
     assert issubclass(AuthenticationError, InvalidFileError)
-    assert issubclass(DestinationExistsError, FsCryptographyError)
+    assert issubclass(DestinationExistsError, CryptStreamError)
 
 
 def test_invalid_key_error_is_value_error():

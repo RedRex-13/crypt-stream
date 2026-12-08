@@ -5,7 +5,7 @@ from .backend import SecretStreamBackend
 from .manager import Manager
 
 from .exceptions import (
-    FsCryptographyError,
+    CryptStreamError,
     InvalidKeyError,
     InvalidFileError,
     AuthenticationError,
@@ -16,6 +16,11 @@ __all__ = [
     "key",
     "SecretStreamBackend",
     "Manager",
+    "CryptStreamError",
+    "InvalidKeyError",
+    "InvalidFileError",
+    "AuthenticationError",
+    "DestinationExistsError",
 ]
 
 __version__ = "0.1.0"

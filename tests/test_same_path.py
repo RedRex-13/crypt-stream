@@ -1,29 +1,24 @@
-import pytest
-import fscryptography
+import crypt_stream
 
 
-def test_reject_same_source_and_destination(tmp_path):
+def test_encrypt_and_decrypt_same_path(tmp_path):
     source = tmp_path / "original.txt"
     original_content = b"Contenido original que debe permanecer intacto."
 
     source.write_bytes(original_content)
 
-    manager = fscryptography.Manager(
-        key=fscryptography.key.generate()
-    )
+    with crypt_stream.Manager(
+        key=crypt_stream.key.generate()
+    ) as manager:
 
-    try:
-        # Intentar cifrar sobre el archivo original.
-        with pytest.raises(ValueError):
-            manager.encrypt(source, source)
+        encrypted_path = manager.file.encrypt(source)
 
+        assert encrypted_path == source
+        assert source.exists()
+        assert source.read_bytes() != original_content
+
+        decrypted_path = manager.file.decrypt(source)
+
+        assert decrypted_path == source
+        assert source.exists()
         assert source.read_bytes() == original_content
-
-        # Intentar descifrar sobre el archivo original.
-        with pytest.raises(ValueError):
-            manager.decrypt(source, source)
-
-        assert source.read_bytes() == original_content
-
-    finally:
-        manager.close()

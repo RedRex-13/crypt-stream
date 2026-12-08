@@ -1,33 +1,28 @@
+
 import pytest
-import fscryptography
-from fscryptography.exceptions import AuthenticationError
+
+import crypt_stream
+from crypt_stream.exceptions import AuthenticationError
+
 
 def test_reject_extra_data(tmp_path):
-    secret_key = fscryptography.key.generate()
-    manager = fscryptography.Manager(key=secret_key)
+    secret_key = crypt_stream.key.generate()
 
     original = tmp_path / "original.txt"
-    encrypted = tmp_path / "original.txt.enc"
-    modified = tmp_path / "original_extra.enc"
-    output = tmp_path / "original_extra.dec"
+    content = b"Contenido original para la prueba de integridad."
+    original.write_bytes(content)
 
-    original.write_text(
-        "Contenido original para la prueba de integridad.",
-        encoding="utf-8",
-    )
+    with crypt_stream.Manager(key=secret_key) as manager:
+        manager.file.encrypt(original)
 
-    # Cifrar el archivo.
-    manager.encrypt(original, encrypted)
+    # Añadir datos adicionales al archivo cifrado.
+    encrypted_content = original.read_bytes()
+    modified_content = encrypted_content + b"DATOS_EXTRA_NO_AUTENTICADOS"
+    original.write_bytes(modified_content)
 
-    # Copiar el cifrado y añadir datos adicionales.
-    modified.write_bytes(encrypted.read_bytes() + b"DATOS_EXTRA_NO_AUTENTICADOS")
-
-    # Comprobar que los datos adicionales son rechazados.
-    try:
+    with crypt_stream.Manager(key=secret_key) as manager:
         with pytest.raises(AuthenticationError):
-            manager.decrypt(modified, output)
+            manager.file.decrypt(original)
 
-        assert not output.exists()
-
-    finally:
-        manager.close()
+    # El archivo con datos adicionales debe conservarse.
+    assert original.read_bytes() == modified_content

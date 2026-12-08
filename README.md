@@ -1,28 +1,35 @@
-# fscryptography
+# crypt-stream
 
 Biblioteca Python para cifrar y descifrar archivos mediante streaming AEAD, utilizando **XChaCha20-Poly1305 SecretStream** de libsodium a través de PyNaCl.
 
-Permite procesar archivos por bloques, sin necesidad de cargar el archivo completo en memoria.
+Procesa archivos por bloques, con consumo de memoria acotado y sin cargar el archivo completo en memoria.
 
 ## Características
 
 - Cifrado y descifrado de archivos por bloques.
-- Consumo de memoria acotado, independientemente del tamaño del archivo.
+- Operaciones directamente sobre el archivo original (in-place).
+- Sustitución segura mediante archivos temporales.
 - Claves criptográficas aleatorias de 32 bytes.
 - Codificación y decodificación de claves en Base64.
 - Autenticación e integridad de los datos cifrados.
 - Detección de archivos alterados, incompletos o incompatibles.
-- Escritura segura mediante archivos temporales.
+- Comprobación de cambios concurrentes en el archivo.
+- Bloqueo exclusivo durante las operaciones cooperantes.
 
 ## Instalación
 
-**Estado actual:** el paquete todavía no está publicado en PyPI bajo esta versión. El nombre `fscryptography` está pendiente de coordinación con el mantenedor del proyecto original.
+La distribución se llama `crypt-stream` y el paquete Python se importa como `crypt_stream`.
 
-Para instalar la versión de desarrollo desde la raíz del repositorio:
+Para instalar la versión de desarrollo desde el repositorio:
 
 ```bash
-pip install .
+python -m pip install .
+```
 
+Para instalar en modo editable:
+
+```bash
+python -m pip install -e .
 ```
 
 ## Uso básico
@@ -30,111 +37,98 @@ pip install .
 ### Generar una clave
 
 ```python
-import fscryptography
+import crypt_stream
 
-secret_key = fscryptography.key.generate()
+secret_key = crypt_stream.key.generate()
 ```
 
-## Cifrado y descifrado in place
+Las claves tienen 32 bytes y se generan mediante un generador criptográficamente seguro.
 
-La biblioteca permite cifrar y descifrar archivos sustituyendo directamente
-el archivo original, sin generar un archivo de salida permanente adicional.
-
-### Ejemplo
+### Cifrar y descifrar un archivo
 
 ```python
-from fscryptography.manager import Manager
+import crypt_stream
 
-key = b"0123456789abcdef0123456789abcdef"
+secret_key = crypt_stream.key.generate()
 
-manager = Manager(key)
+with crypt_stream.Manager(key=secret_key) as manager:
+    manager.file.encrypt("documento.pdf")
 
-try:
-    # Cifrar el archivo en su misma ubicación.
-    manager.encrypt_in_place("documento.pdf")
-
-    # Descifrarlo posteriormente en la misma ubicación.
-    manager.decrypt_in_place("documento.pdf")
-
-finally:
-    manager.close()
+    # El archivo continúa en la misma ruta.
+    manager.file.decrypt("documento.pdf")
 ```
 
-### Funcionamiento
+El cifrado y el descifrado sustituyen el contenido del mismo archivo.
 
-- Procesamiento mediante streaming por bloques.
-- Uso de un archivo temporal en el mismo directorio.
-- Sustitución mediante `os.replace()` cuando la operación termina correctamente.
-- Validación de integridad durante el descifrado.
-- Comprobación de cambios en el archivo original.
-- Bloqueo exclusivo del directorio entre operaciones cooperantes.
-- Limpieza del archivo temporal cuando ocurre un error.
+No se genera automáticamente un archivo `.enc` ni se conserva una copia permanente del original.
 
-### Consideraciones de seguridad
+### Funcionamiento de las operaciones
 
-La sustitución del archivo es atómica en las condiciones habituales del
-sistema de archivos, pero no garantiza el borrado físico irrecuperable
-de los datos anteriores.
+Cada operación:
 
-En SSD, sistemas con journaling, snapshots o almacenamiento copy-on-write,
-pueden persistir copias de datos anteriores.
+1. Comprueba que el gestor continúa abierto.
+2. Valida la ruta y el archivo.
+3. Adquiere un bloqueo exclusivo.
+4. Prepara el resultado en un archivo temporal del mismo directorio.
+5. Procesa los datos por bloques.
+6. Comprueba que el archivo original no haya cambiado durante la operación.
+7. Sustituye el archivo original mediante `os.replace()` únicamente si todo termina correctamente.
 
-Se recomienda utilizar cifrado completo del disco para proteger los datos
-almacenados.
+Si ocurre un error, el archivo original permanece sin sustituir y el temporal se limpia.
 
-## Uso con rutas personalizadas
+## Gestión de claves
 
-También es posible especificar manualmente las rutas de origen y destino:
+### Codificar una clave
 
 ```python
-manager = fscryptography.Manager(key=secret_key)
+import crypt_stream
 
-try:
-    manager.encrypt(
-        "documento.pdf",
-        "documento_cifrado.dat"
-    )
+secret_key = crypt_stream.key.generate()
 
-    manager.decrypt(
-        "documento_cifrado.dat",
-        "documento_recuperado.pdf"
-    )
-
-finally:
-    manager.close()
+encoded_key = crypt_stream.key.encode(secret_key)
 ```
 
-## Persistencia de claves
-
-Las claves se pueden codificar en Base64 para facilitar su transporte y almacenamiento.
-
-Base64 es un mecanismo de codificación, no de cifrado. Cualquier persona que obtenga el texto codificado puede recuperar la clave original.
+### Recuperar una clave
 
 ```python
-import fscryptography
-
-# Codificar la clave
-encoded_key = fscryptography.key.encode(secret_key)
-
-# Decodificar la clave
-recovered_key = fscryptography.key.decode(encoded_key)
+recovered_key = crypt_stream.key.decode(encoded_key)
 ```
+
+Base64 es una codificación, no un mecanismo de cifrado. Cualquier persona que obtenga el texto codificado puede recuperar la clave.
+
+Las claves deben almacenarse de forma segura e independiente de los archivos cifrados.
+
+## Gestión del ciclo de vida
+
+`Manager` mantiene una copia mutable de la clave mediante `bytearray`.
+
+Al cerrar el gestor, se sobrescribe esa copia con ceros:
+
+```python
+manager.close()
+```
+
+Se recomienda utilizar el gestor de contexto `with`, que cierra automáticamente el gestor al salir del bloque.
+
+La sobrescritura no garantiza eliminar todas las copias de la clave que puedan existir en memoria de Python o de las bibliotecas nativas.
 
 ## Formato de archivo
 
-Los archivos cifrados utilizan un formato propio compuesto por:
+Los archivos cifrados utilizan un formato binario propio compuesto por:
 
 | Campo | Descripción |
 |---|---|
-| Identificador | `FSCR`, identifica el formato |
+| Identificador | Identifica el formato |
 | Versión | Identifica la versión del formato |
-| Cabecera | Cabecera utilizada por SecretStream |
-| Segmentos | Bloques de datos cifrados y autenticados |
-| Marcador final | Indica la finalización autenticada del archivo |
+| Cabecera | Cabecera criptográfica de SecretStream |
+| Segmentos | Bloques cifrados y autenticados |
+| Marcador final | Indica la finalización autenticada del flujo |
 
-### Integridad y autenticación
+El formato actual utiliza XChaCha20-Poly1305 SecretStream.
 
-La biblioteca utiliza XChaCha20-Poly1305 SecretStream para autenticar cada segmento cifrado.
+Para más información, consulta [docs/format.md](docs/format.md).
+
+## Seguridad e integridad
 
 Durante el descifrado se comprueba:
 
@@ -143,119 +137,70 @@ Durante el descifrado se comprueba:
 - La presencia del marcador de finalización.
 - La ausencia de datos adicionales después del final.
 
-Si el archivo está alterado, incompleto o se utiliza una clave incorrecta, la operación falla y genera una excepción.
+Si el archivo está alterado, incompleto o se utiliza una clave incorrecta, la operación falla.
 
-Los resultados incompletos no se presentan como archivos descifrados válidos.
+El archivo cifrado original no se sustituye por un resultado parcial.
 
-## Escritura segura y atomicidad
+### Limitaciones
 
-Las operaciones de cifrado y descifrado utilizan archivos temporales para preparar los resultados.
+La biblioteca cifra el contenido, pero no oculta:
 
-El archivo de destino solo se sustituye cuando la operación termina correctamente, mediante `os.replace()`.
+- Nombres de archivos.
+- Rutas.
+- Estructura de directorios.
+- Tamaño aproximado del contenido.
+- Información estructural del formato.
 
-Esto permite:
+La sustitución mediante `os.replace()` no garantiza el borrado físico irrecuperable de los datos anteriores. Los sistemas de archivos, SSD, snapshots y mecanismos copy-on-write pueden conservar copias.
 
-- Evitar presentar resultados parciales como archivos completos.
-- Limpiar los archivos temporales cuando ocurre un error.
-- Mantener el archivo de origen intacto durante la operación.
-- Reducir el riesgo de corrupción del destino ante un fallo durante el procesamiento.
+Se recomienda utilizar cifrado completo del disco cuando también sea necesario proteger los datos almacenados.
 
-La sustitución atómica depende de las garantías del sistema de archivos y de que el archivo temporal y el destino estén en el mismo sistema de archivos.
-
-**Nota:** la atomicidad de la sustitución no garantiza por sí sola la persistencia física de los datos ante cualquier fallo de hardware o pérdida de energía.
-
-## Gestión de claves en memoria
-
-`Manager` mantiene una copia mutable de la clave mediante `bytearray`.
-
-Al ejecutar:
-
-```python
-manager.close()
-```
-
-## Requisitos y dependencias
-
-### Biblioteca
+## Requisitos
 
 - Python 3.10 o superior.
 - PyNaCl 1.5.0 o superior.
 - libsodium, proporcionado mediante PyNaCl.
 
-### Herramientas de benchmarking
+### Dependencias de benchmarking
 
-Las demostraciones de medición de memoria requieren:
+Los ejemplos de medición de memoria necesitan `psutil`.
 
-- psutil 5.9.0 o superior.
-
-Puedes instalar esta dependencia opcional mediante:
+Instalación:
 
 ```bash
-pip install "fscryptography[benchmark]"
+python -m pip install -e ".[benchmark]"
 ```
 
 ## Desarrollo y pruebas
 
-Para instalar las dependencias de desarrollo:
-
-```bash
-pip install -e ".[benchmark]"
-```
 Para ejecutar las pruebas automatizadas:
 
 ```bash
-pytest -v
+pytest -q
 ```
 
 ## Compatibilidad de plataformas
 
-La biblioteca está desarrollada en Python y utiliza PyNaCl como interfaz para libsodium.
+La biblioteca utiliza Python y PyNaCl como interfaz para libsodium.
 
-### Estado de validación
+Las plataformas objetivo son:
 
-| Plataforma | Estado |
-|---|---|
-| GNU/Linux | Validada |
-| Windows | Pendiente de validación |
-| macOS | Pendiente de validación |
-| Termux | Pendiente de validación |
-| Android (APK) | Desarrollo pendiente |
+- GNU/Linux.
+- Windows.
+- macOS.
+- Termux en Android.
 
-La compatibilidad definitiva se establecerá mediante pruebas en cada plataforma y entorno.
+La compatibilidad definitiva debe validarse mediante pruebas en cada plataforma y entorno.
 
-La aplicación APK para Android se desarrollará como un proyecto independiente que utilizará las capacidades criptográficas de la biblioteca.
+La biblioteca cifra archivos individuales. No cifra nombres ni directorios de forma recursiva.
 
-## Seguridad y limitaciones
+## Documentación técnica
 
-### Protección de los archivos
-
-- El contenido de los archivos se cifra mediante XChaCha20-Poly1305 SecretStream.
-- Los segmentos cifrados se autentican durante el descifrado.
-- Las claves se generan mediante un generador criptográficamente seguro.
-- Los nombres de archivo y la estructura de directorios no se cifran.
-- La biblioteca no administra ni recupera claves perdidas.
-
-### Responsabilidad sobre las claves
-
-El usuario es responsable de almacenar y proteger sus claves.
-
-Base64 no proporciona protección criptográfica. Es únicamente una codificación para representar datos binarios como texto.
-
-### Alcance de seguridad
-
-La biblioteca proporciona cifrado e integridad para archivos, pero no sustituye un sistema completo de gestión de secretos, copias de seguridad o control de acceso.
-
-Antes de utilizarla con información importante, se recomienda validar su funcionamiento en el entorno de destino y mantener copias de seguridad independientes.
+- [API pública](docs/api.md)
+- [Arquitectura](docs/architecture.md)
+- [Formato de archivo](docs/format.md)
+- [Seguridad](docs/security.md)
 
 ## Licencia
 
-Consultar el archivo de licencia del proyecto.
-
-## Documentación
-
-La documentación técnica del proyecto está disponible en `docs/`:
-
-- [API pública](docs/api.md): clases, funciones, parámetros y ejemplos de uso.
-- [Arquitectura](docs/architecture.md): estructura interna y flujo de operaciones.
-- [Formato de archivo](docs/format.md): estructura y organización de los archivos cifrados.
-- [Seguridad](docs/security.md): algoritmos, gestión de claves, integridad y limitaciones.
+MIT. Consulta el archivo `LICENSE`.
