@@ -1,4 +1,4 @@
-# fscryptography
+# crypt-stream
 
 Biblioteca Python para cifrar y descifrar archivos mediante streaming AEAD, utilizando **XChaCha20-Poly1305 SecretStream** de libsodium a través de PyNaCl.
 
